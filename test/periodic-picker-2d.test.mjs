@@ -586,6 +586,25 @@ test('9-Locale I18N completeness: non-CJK 0 CJK chars, 0 standalone yue, legacy 
   }
 });
 
+test('open picker coalesces host changes and applies the last refresh after hydration cooldown', () => {
+  const sb = createDomSandbox();
+  const { host } = attachMockHost(sb.win, sb.triggerBtn);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  ctrl.open(sb.triggerBtn);
+  assert.equal(ctrl.getStatus().selectedZ, 6);
+  sb.advance(100);
+  host.selectedModel = { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high' };
+  sb.triggerBtn.textContent = host.selectedModel.label;
+  ctrl.onHostTriggerChanged();
+  sb.advance(100);
+  assert.equal(ctrl.getStatus().selectedZ, 6);
+  ctrl.onHostTriggerChanged();
+  sb.advance(1000);
+  assert.equal(ctrl.getStatus().selectedZ, 10, 'Last update must not be lost inside the cooldown');
+  ctrl.destroy();
+  assert.equal(sb.timers.size, 0);
+});
+
 test('90-slot 118-element rendering, 4 themes x 5 accents, linear cursor rail, 0 WebGL2 / 0 AudioContext / 0 canvas', () => {
   const sb = createDomSandbox();
   attachMockHost(sb.win, sb.triggerBtn);
@@ -757,9 +776,41 @@ test('Click-to-switch keeps open, single-tier AUX gentle note, blind element eas
   ctrl.destroy();
 });
 
+test('short tap toggles the native menu on release without waiting for hold or replaying pointer events', () => {
+  const sb = createDomSandbox();
+  const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  let replayed = 0, suppressed = 0;
+  sb.triggerBtn.addEventListener('pointerdown', () => replayed++);
+  const bridge = sb.win.__agPeriodicHostBridge, suppress = bridge.suppressNativeTooltip;
+  bridge.suppressNativeTooltip = (...args) => { if (args[2]) suppressed++; return suppress(...args); };
+  const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
+  for (const target of [sb.triggerBtn, badge, badge.firstChild]) {
+  assert.ok(target, 'Exercise the label, badge, and nested badge text');
+  for (const duration of [0, 40, 100, 200, 419]) {
+    setIsOpenCalls.length = 0;
+    target.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+    sb.advance(duration);
+    assert.equal(setIsOpenCalls.length, 0, 'Press must not open the native menu before release');
+    target.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+    assert.deepEqual(setIsOpenCalls, [true], 'Release before 420ms must toggle immediately');
+    sb.advance(500);
+    assert.equal(ctrl.isOpen(), false, 'Cancelled hold must never open the periodic picker later');
+  }
+  }
+  assert.equal(replayed, 0, 'Host setter avoids a second synthetic pointer sequence');
+  assert.equal(suppressed, 6, 'Only presses reaching the hold ring suppress tooltips');
+  sb.triggerBtn.setAttribute('aria-expanded', 'true');
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, button: 0 }));
+  assert.equal(setIsOpenCalls.at(-1), false, 'Second tap closes the native menu');
+  ctrl.destroy();
+});
+
 test('Native click replay strictly dispatches Event instances (rejects plain objects), releasedInsideBtn drift tolerance, setIsOpen(true) fallback, silent collapse on composer click without eating keystrokes & 0-leak destroy', async () => {
   const sb = createDomSandbox({ lang: 'en' });
-  const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+  const { host, setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+  const nativeSetter = host.setIsOpen;
 
   /* Verify our mock dispatchEvent genuinely rejects plain objects like real Chromium */
   assert.throws(() => sb.triggerBtn.dispatchEvent({ type: 'click' }), TypeError);
@@ -767,7 +818,7 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
   /* Stub handoff via __agPeriodicPendingOpen */
   sb.win.__agPeriodicPendingOpen = {
     trigger: sb.triggerBtn,
-    pointerDownAt: sb.getNow() - 320,
+    pointerDownAt: sb.getNow() - 450,
     autoOpen: true,
     releasedEarly: false,
   };
@@ -802,17 +853,25 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
   assert.equal(escEv.defaultPrevented, true);
   assert.equal(ctrl.isOpen(), false);
 
-  /* Left micro-badge tap toggles instantly */
+  /* The badge uses the same hold threshold as the rest of the trigger. */
   const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
   assert.ok(badge, 'Left micro-badge must be mounted inside model trigger');
   badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  sb.advance(419);
+  assert.equal(ctrl.isOpen(), false, 'Badge must not bypass long-press classification');
+  sb.advance(1);
   assert.equal(ctrl.isOpen(), true);
+  badge.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
   badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  sb.advance(420);
   assert.equal(ctrl.isOpen(), false);
+  badge.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
 
   /* Short click on trigger text: dispatches real PointerEvent/MouseEvent instances + microtask setIsOpen(true) fallback */
   setIsOpenCalls.length = 0;
   const replayedEvents = [];
+  host.setIsOpen = null;
+  sb.triggerBtn.addEventListener('click', () => { host.setIsOpen = nativeSetter; });
   for (const evType of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     sb.triggerBtn.addEventListener(evType, (e) => { replayedEvents.push(e); });
   }
@@ -831,6 +890,7 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
 
   /* Slight pointer drift (>12px) still replays when released inside triggerBtn (releasedInsideBtn tolerance) */
   replayedEvents.length = 0;
+  host.setIsOpen = null;
   setIsOpenCalls.length = 0;
   sb.triggerBtn.setAttribute('aria-expanded', 'true'); /* Simulate native menu already open -> no spurious setIsOpen(true) */
   sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 120, clientY: 690 }));
@@ -1029,7 +1089,7 @@ test('Cold-start zero-prewarm first click on trigger text: mid-click handoff nev
     await Promise.resolve();
 
     assert.equal(ctrl.isOpen(), false, 'Cold-start short click must never open 2D picker');
-    assert.equal(replayedTypes.includes('click'), true, '85ms fallback must replay real click Event when native menu did not open');
+    assert.deepEqual(replayedTypes, [], 'Cold-start recovery uses the host setter without replaying input');
     assert.deepEqual(setIsOpenCalls, [true], 'Must invoke setIsOpen(true) fallback to guarantee native dropdown + effort slider opens');
     ctrl.destroy();
   }
@@ -1068,6 +1128,16 @@ test('Cold-start zero-prewarm first click on trigger text: mid-click handoff nev
     assert.deepEqual(setIsOpenCalls, [], 'Must not disturb native menu opened during stub phase');
     ctrl.destroy();
   }
+});
+
+test('cold handoff uses the same 420ms hold threshold after a 300ms released tap', () => {
+  const sb = createDomSandbox();
+  attachMockHost(sb.win, sb.triggerBtn);
+  sb.win.__agPeriodicPendingOpen = { trigger: sb.triggerBtn, pointerDownAt: sb.getNow() - 350, releasedAt: sb.getNow() - 50, autoOpen: true };
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  sb.advance(1000);
+  assert.equal(ctrl.isOpen(), false, 'A 300ms tap must not become a long press during loading');
+  ctrl.destroy();
 });
 
 test('Phase 2 v4: zero low-power badge/copy across 9 locales, top prism reflection contract, 0fr<->1fr paired drawer timings, mid-close revive anti-race & 420/560 narrow tiers', () => {
@@ -1123,19 +1193,18 @@ test('Phase 2 v4: zero low-power badge/copy across 9 locales, top prism reflecti
 
   /* 4) Closing starts graceful drawer retract & removes data-ag-cs-prism-box immediately to prevent ghost rim */
   const syncBeforeClose = rimSyncs.length;
-  const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
-  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  ctrl.close();
   assert.equal(ctrl.isOpen(), false);
   assert.equal(rootEl.getAttribute('data-closing'), '1');
   assert.equal(rootEl.getAttribute('data-open'), '0');
   assert.equal(shellEl.hasAttribute('data-ag-cs-prism-box'), false, 'Closing must strip data-ag-cs-prism-box immediately');
   assert.ok(rimSyncs.length > syncBeforeClose, 'Closing must notify __agPrismRimSync to clear rim');
 
-  /* 5) Mid-close anti-race revive: tapping micro-badge 90ms into 200ms ultra retract reuses SAME rootEl with 0 flicker / 0 duplicate DOM */
+  /* 5) Reopening 90ms into the retract reuses the same root without flicker. */
   sb.advance(90);
   assert.equal(sb.doc.querySelectorAll('#ag-prism-periodic-picker-root').length, 1, 'Closing drawer must stay mounted mid-retract');
-  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
-  assert.equal(ctrl.isOpen(), true, 'Mid-close tap must revive drawer immediately');
+  ctrl.open(sb.triggerBtn);
+  assert.equal(ctrl.isOpen(), true, 'Mid-close open must revive drawer immediately');
   const rootsAfterRevive = sb.doc.querySelectorAll('#ag-prism-periodic-picker-root');
   assert.equal(rootsAfterRevive.length, 1, 'Mid-close revive must NEVER leave duplicate DOM roots');
   assert.equal(rootsAfterRevive[0], rootEl, 'Mid-close revive must reuse existing DOM root in place without remount flicker');

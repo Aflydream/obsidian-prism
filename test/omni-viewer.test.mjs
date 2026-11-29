@@ -1347,6 +1347,12 @@ test('Security & resilience regressions: opaque HTML sandbox, foreignObject/SMIL
   assert.match(styleCss, /body:not\(\[data-has-browser-hole="true"\]\)/);
   assert.match(styleCss, /\.agy-shell[\s\S]{0,120}:not\(\[data-has-browser-hole="true"\]\)/);
   assert.match(styleCss, /\.browser-hole-ancestor\[data-has-browser-hole="true"\][\s\S]{0,360}background-color:transparent\s*!important/);
+  assert.ok(
+    styleCss.includes(
+      '& .agy-sheet[data-sheet-inset] [data-main-content-body],& .agy-inset-shell [data-side-panel-body]{--card-gap:0px!important;--card-gap-left:0px!important;--card-gap-right:0px!important;--card-radius:0px!important;margin:0!important;border-radius:0!important;box-shadow:none!important;contain:style;&::after{display:none!important;box-shadow:none!important}}'
+    ),
+    'inset sheet flush rule must remain active when browser-hole side panel sets data-has-browser-hole on ancestor shell'
+  );
 });
 
 test('Compliance & copy hygiene: zero machine path leaks, zero secret patterns, zero hyperbolic copy', () => {

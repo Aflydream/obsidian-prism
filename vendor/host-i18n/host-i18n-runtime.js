@@ -20,7 +20,7 @@
  var ZH_CHAR_RE = /[\u4e00-\u9fa5]/;
  var EN_ALPHA_RE = /[a-zA-Z]/;
  var IGNORED_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, CODE: 1, PRE: 1, SVG: 1, PATH: 1, CANVAS: 1, INPUT: 1, TEXTAREA: 1, SELECT: 1, OPTION: 1, KBD: 1, IFRAME: 1, VIDEO: 1, AUDIO: 1, TITLE: 1 };
- var IGNORED_CLASSES = ['monaco-editor', 'monaco-diff-editor', 'diffOverview', 'view-lines', 'view-line', 'cdr', 'line-insert', 'line-delete', 'monaco-mouse-cursor-text', 'xterm', 'terminal', 'token', 'hljs', 'shiki', 'cm-editor', 'code-block', 'editor-instance', 'ag-cs-inline-diff-box', 'ag-cs-inline-diff-card', 'diff-editor', 'diff-view', 'diff-line', 'diff-hunk'];
+ var IGNORED_CLASSES = ['monaco-editor', 'monaco-diff-editor', 'diffOverview', 'view-lines', 'view-line', 'cdr', 'line-insert', 'line-delete', 'monaco-mouse-cursor-text', 'xterm', 'terminal', 'token', 'hljs', 'shiki', 'cm-editor', 'code-block', 'editor-instance', 'file-viewer-root', 'code-line', 'code-gutter', 'ag-cs-inline-diff-box', 'ag-cs-inline-diff-card', 'diff-editor', 'diff-view', 'diff-line', 'diff-hunk'];
  var DIFF_CLASS_SUBSTRS = ['diff-editor', 'diff-view', 'diff-line', 'diff-hunk', 'cm-editor', 'shiki', 'hljs'];
  function toLookupMap(arr) {
  var map = Object.create(null);
@@ -42,7 +42,7 @@
  var CHAT_PROSE_TESTIDS = { 'user-message': 1, 'assistant-message': 1, 'agent-input-box': 1, 'user-message-bubble': 1, 'user-message-content': 1, 'user-input-step': 1, 'planner-response-text': 1, 'artifact-view': 1, 'side-question-panel': 1, 'side-question-conversation': 1, 'subagent-tab-conversation': 1, 'terminal-output': 1, 'background-task-command': 1, 'entity-pill': 1, 'attached-context-pill': 1, 'user-message-document-chip': 1, 'artifact-card': 1, 'bubble-artifact-card': 1 };
  var INTERACTIVE_CHAT_TESTIDS = { 'permissions-selector-trigger': 1, 'plan-command-fyi-alert': 1, 'changed-files-card-header': 1, 'worked-for-collapsible': 1, 'tool-group-collapsible': 1, 'step-plan-chip': 1, 'thinking-collapsible-trigger': 1 };
  var USER_CONTENT_BOUNDARY = {
- testids: { 'conversation-list-sidebar': 1, 'conversation-row-sidebar': 1, 'project-header': 1, 'workspace-switcher': 1, 'home-greeting': 1, 'conversation-navigator': 1, 'editor-tabs': 1, 'file-tabs': 1, 'file-tab': 1, 'editor-tab': 1 },
+ testids: { 'conversation-list-sidebar': 1, 'conversation-row-sidebar': 1, 'project-header': 1, 'workspace-switcher': 1, 'home-greeting': 1, 'conversation-navigator': 1, 'editor-tabs': 1, 'file-tabs': 1, 'file-tab': 1, 'editor-tab': 1, 'code-gutter': 1, 'gutter-comment-button': 1, 'tab-file-tree-sidebar': 1 },
  classes: ['tabs-container', 'tab-label', 'monaco-icon-label', 'editor-tabs', 'file-tabs'],
  attrs: ['data-resource-name', 'data-uri', 'data-file-path', 'data-file-href', 'data-omni-path'],
  };
@@ -2256,13 +2256,13 @@ budget.tick();
  } catch (e) {}
 if (shouldObserve) reconnectObserver();
 if (state.active && !state.destroyed && pendingNodes.length > 0) {
-scheduleFlush();
+scheduleFlush(true);
  } else {
 initialScanDraining = false;
 if (state.active && !state.destroyed && isPaused() && !hibernating) enterHibernation(false);
  }
  }
-function scheduleFlush() {
+function scheduleFlush(yieldFrame) {
  if (!state.active || state.destroyed) return;
  if (isPaused() && !canContinuePendingFlush()) {
 initialScanDraining = false;
@@ -2274,7 +2274,7 @@ if (rafId === null) {
 var _b = !hasCustomRaf ? getHostDomBus() : null;
 if (_b && isFn(_b.scheduleTask)) {
 rafId = 'bus';
-_b.scheduleTask('conv:host-i18n-flush', flushPendingNodes, { priority: 'background' });
+_b.scheduleTask('conv:host-i18n-flush', flushPendingNodes, yieldFrame ? { priority: 'background', delay: 16 } : { priority: 'background' });
  } else {
 rafId = rafFn(flushPendingNodes);
  }

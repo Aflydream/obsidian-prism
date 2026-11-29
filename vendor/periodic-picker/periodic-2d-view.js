@@ -169,8 +169,9 @@
 
     var els90 = cat && Array.isArray(cat.ELEMENTS_90) ? cat.ELEMENTS_90 : [];
     var cellByZ = new Map(), cellByRC = new Map(), rcByZ = new Map(), nearCells = [];
-    var curMotion = 'standard', fxTimers = new Set(), spotRaf = 0, spotHideTm = 0, shellRect = null, pendX = 0, pendY = 0;
-    var swapFlip = false, auxBtnByIdx = new Map();
+    var curMotion = 'standard', fxTimers = new Set(), spotRaf = 0, spotHideTm = 0, shellRect = null, pendX = 0, pendY = 0, lastMx = -9999, lastMy = -9999;
+    var swapFlip = false, auxBtnByIdx = new Map(), lastSt = null, lastPk = null;
+    function setTxt(el, v) { if (el.textContent !== v) el.textContent = v; }
 
     function trackTimer(fn, ms) {
       var id = setT(function () { fxTimers.delete(id); fn(); }, ms);
@@ -202,7 +203,7 @@
     function cancelSpotRaf() { if (spotRaf && cRaf) cRaf(spotRaf); spotRaf = 0; }
     function clearSpotHide() { if (spotHideTm) { clrT(spotHideTm); fxTimers.delete(spotHideTm); spotHideTm = 0; } }
     function hideSpot(immediate) {
-      cancelSpotRaf(); clearSpotHide(); shellRect = null; sty.setStyleVar(spotEl, '--p2-spot-op', '0');
+      cancelSpotRaf(); clearSpotHide(); shellRect = null; lastMx = lastMy = -9999; sty.setStyleVar(spotEl, '--p2-spot-op', '0');
       if (immediate) rootEl.removeAttribute('data-spot');
       else if (rootEl.getAttribute('data-spot') === '1') spotHideTm = trackTimer(function () { spotHideTm = 0; rootEl.removeAttribute('data-spot'); }, 190);
     }
@@ -210,8 +211,9 @@
       spotRaf = 0;
       if (curMotion !== 'ultra' || !shellRect) { hideSpot(true); return; }
       clearSpotHide(); sa(rootEl, 'data-spot', '1');
-      sty.setStyleVar(spotEl, '--p2-mx', Math.round(pendX - shellRect.left) + 'px');
-      sty.setStyleVar(spotEl, '--p2-my', Math.round(pendY - shellRect.top) + 'px');
+      var mx = Math.round(pendX - shellRect.left), my = Math.round(pendY - shellRect.top);
+      if (mx !== lastMx) { lastMx = mx; sty.setStyleVar(spotEl, '--p2-mx', mx + 'px'); }
+      if (my !== lastMy) { lastMy = my; sty.setStyleVar(spotEl, '--p2-my', my + 'px'); }
       sty.setStyleVar(spotEl, '--p2-spot-op', '1');
     }
     function queueSpot(ev) {
@@ -245,7 +247,7 @@
       if (typeof shellEl.getBoundingClientRect === 'function') shellRect = shellEl.getBoundingClientRect();
       queueSpot(ev);
     });
-    gridEl.addEventListener('pointermove', queueSpot);
+    gridEl.addEventListener('pointermove', queueSpot, { passive: true });
     gridEl.addEventListener('pointerleave', function () { hideSpot(); clearNear(); if (cb.onHoverClear) cb.onHoverClear(); });
 
     var auxRail = mkEl(doc, 'div', 'ag-pp2d-aux-rail'); sa(auxRail, 'data-testid', 'ag-pp-aux-rail');
@@ -337,11 +339,11 @@
     }
 
     function syncEffort(levels, actEff, note, pk, key) {
-      if (note) { effRow.hidden = false; effBar.hidden = true; effNote.hidden = false; effNote.textContent = note; posCursor(null); return; }
+      if (note) { effRow.hidden = false; effBar.hidden = true; effNote.hidden = false; setTxt(effNote, note); posCursor(null); return; }
       if (!Array.isArray(levels) || levels.length < 2) {
         effBar.hidden = true; posCursor(null);
-        if (Array.isArray(levels) && levels.length === 1) { effRow.hidden = false; effNote.hidden = false; effNote.textContent = pk.noTiersNote; }
-        else { effNote.hidden = true; effNote.textContent = ''; effRow.hidden = true; }
+        if (Array.isArray(levels) && levels.length === 1) { effRow.hidden = false; effNote.hidden = false; setTxt(effNote, pk.noTiersNote); }
+        else { effNote.hidden = true; setTxt(effNote, ''); effRow.hidden = true; }
         return;
       }
       var wasHidden = effBar.hidden;
@@ -380,13 +382,13 @@
         if (hs) {
           if (orch && st.fullAvailableByZ && st.fullAvailableByZ.has(st.hoveredZ)) {
             var le = st.fullAvailableByZ.get(st.hoveredZ);
-            wTitle.textContent = hs.z + hs.symbol + ' · ' + ((le && le.baseName) || hs.name);
-            wSub.textContent = ((pk.elSub && pk.elSub[hs.z]) || hs.name) + ' · ' + ctxSuf;
+            setTxt(wTitle, hs.z + hs.symbol + ' · ' + ((le && le.baseName) || hs.name));
+            setTxt(wSub, ((pk.elSub && pk.elSub[hs.z]) || hs.name) + ' · ' + ctxSuf);
             syncEffort([], '', hs.z === 1 ? pk.orch1hNote : pk.orchLockedNote, pk, 'lock-' + hs.z);
           } else {
             var zhElName = st.lang === 'zh-TW' ? toZhTwElement(hs.zh) : hs.zh;
-            wTitle.textContent = hs.numLabel + ' · ' + hs.symbol + ' · ' + (isZh && zhElName ? zhElName + ' / ' + hs.name : hs.name);
-            wSub.textContent = hs.mass + ' u · ' + pk.grpPre + hs.col + pk.grpSuf + ' · ' + ((pk.groups && pk.groups[hs.group]) || hs.group);
+            setTxt(wTitle, hs.numLabel + ' · ' + hs.symbol + ' · ' + (isZh && zhElName ? zhElName + ' / ' + hs.name : hs.name));
+            setTxt(wSub, hs.mass + ' u · ' + pk.grpPre + hs.col + pk.grpSuf + ' · ' + ((pk.groups && pk.groups[hs.group]) || hs.group));
             syncEffort([], '', '', pk, 'blind-' + hs.z);
           }
           return;
@@ -394,9 +396,9 @@
       }
       if (st.hoveredAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.hoveredAuxIndex]) {
         var ha = st.effectiveAuxAll[st.hoveredAuxIndex];
-        wTitle.textContent = fmtAuxTitle(ha, orch, pk, st.resolveAuxCode);
-        if (ha.id === 'orchestrator') { wSub.textContent = pk.orchTitle + ' · ' + ctxSuf; syncEffort([], '', '', pk, 'aux-orch'); return; }
-        wSub.textContent = auxSub(ha, pk) + ' · ' + ctxSuf;
+        setTxt(wTitle, fmtAuxTitle(ha, orch, pk, st.resolveAuxCode));
+        if (ha.id === 'orchestrator') { setTxt(wSub, pk.orchTitle + ' · ' + ctxSuf); syncEffort([], '', '', pk, 'aux-orch'); return; }
+        setTxt(wSub, auxSub(ha, pk) + ' · ' + ctxSuf);
         if (ha.orchLocked) syncEffort([], '', pk.orchLockedNote, pk, 'aux-lock-' + ha.id);
         else syncEffort(ha.levels, st.getEffortForAux(st.hoveredAuxIndex, ha), '', pk, 'aux-' + ha.id);
         return;
@@ -405,20 +407,20 @@
       if (fZ !== null && st.availableByZ && st.availableByZ.has(fZ)) {
         var en = st.availableByZ.get(fZ);
         var pre = orch ? (st.formatOrchElBadge ? st.formatOrchElBadge(fZ) : '0·' + fZ + en.symbol) : fZ + en.symbol;
-        wTitle.textContent = orch ? pre + ' · Orchestrator (' + en.name + ' + 1H)' : pre + ' · ' + en.baseName;
-        wSub.textContent = (orch ? pk.orchTitle : (pk.elSub && pk.elSub[fZ]) || en.name) + ' · ' + ctxSuf;
+        setTxt(wTitle, orch ? pre + ' · Orchestrator (' + en.name + ' + 1H)' : pre + ' · ' + en.baseName);
+        setTxt(wSub, (orch ? pk.orchTitle : (pk.elSub && pk.elSub[fZ]) || en.name) + ' · ' + ctxSuf);
         syncEffort(en.levels, st.getEffortForZ(fZ, en), '', pk, 'el-' + fZ);
         return;
       }
       if (st.selectedAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.selectedAuxIndex]) {
         var saSlot = st.effectiveAuxAll[st.selectedAuxIndex];
         var ap = orch ? (st.formatOrchAuxBadge ? st.formatOrchAuxBadge(saSlot.id, saSlot.shortLabel || saSlot.title) : '0·' + saSlot.shortLabel) : '';
-        wTitle.textContent = orch ? ap + ' · Orchestrator (' + saSlot.title + ' + 1H)' : fmtAuxTitle(saSlot, orch, pk, st.resolveAuxCode);
-        wSub.textContent = (orch ? pk.orchTitle : auxSub(saSlot, pk)) + ' · ' + ctxSuf;
+        setTxt(wTitle, orch ? ap + ' · Orchestrator (' + saSlot.title + ' + 1H)' : fmtAuxTitle(saSlot, orch, pk, st.resolveAuxCode));
+        setTxt(wSub, (orch ? pk.orchTitle : auxSub(saSlot, pk)) + ' · ' + ctxSuf);
         syncEffort(saSlot.levels, st.getEffortForAux(st.selectedAuxIndex, saSlot), '', pk, 'sel-aux-' + saSlot.id);
         return;
       }
-      wTitle.textContent = pk.emptyTitle; wSub.textContent = pk.noModels; syncEffort([], '', '', pk, 'none');
+      setTxt(wTitle, pk.emptyTitle); setTxt(wSub, pk.noModels); syncEffort([], '', '', pk, 'none');
     }
 
     function triggerEnterFx() {
@@ -454,8 +456,23 @@
       fxTimers.clear(); rootEl.removeAttribute('data-enter'); rootEl.removeAttribute('data-spot');
     }
 
+    function syncActiveAttrs(st) {
+      var actZ = st.hoveredZ !== null && st.availableByZ && st.availableByZ.has(st.hoveredZ) ? st.hoveredZ : (st.selectedAuxIndex === null && st.selectedZ !== null && st.availableByZ && st.availableByZ.has(st.selectedZ) ? st.selectedZ : null);
+      var actAux = Boolean((st.hoveredAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.hoveredAuxIndex] && st.effectiveAuxAll[st.hoveredAuxIndex].id !== 'orchestrator') || (st.hoveredZ === null && st.hoveredAuxIndex === null && st.selectedAuxIndex !== null));
+      if (actZ !== null) sa(rootEl, 'data-active-z', actZ); else if (rootEl.hasAttribute('data-active-z')) rootEl.removeAttribute('data-active-z');
+      if (actAux) sa(rootEl, 'data-active-kind', 'aux'); else if (rootEl.hasAttribute('data-active-kind')) rootEl.removeAttribute('data-active-kind');
+    }
+
+    function syncHover(hz, ha) {
+      if (!lastSt || !lastPk) return false;
+      lastSt.hoveredZ = hz; lastSt.hoveredAuxIndex = ha;
+      syncActiveAttrs(lastSt); syncWell(lastSt, lastPk);
+      return true;
+    }
+
     function sync(st) {
       var pk = getI18nPack(st.lang), pf = st.profile || { id: 'obsidian-dark', theme: 'dark', accent: 'follow', corners: 'balanced', isMono: false };
+      lastSt = st; lastPk = pk;
       var nextM = st.motionTier || 'standard';
       if (nextM !== curMotion) { curMotion = nextM; if (curMotion !== 'ultra') { hideSpot(true); clearNear(); rootEl.removeAttribute('data-enter'); } }
       sa(rootEl, 'aria-label', pk.pickerAria); sa(rootEl, 'data-motion', curMotion);
@@ -463,19 +480,16 @@
       sa(rootEl, 'data-accent', pf.accent || 'follow'); sa(rootEl, 'data-corners', pf.corners || 'balanced');
       sa(rootEl, 'data-mono', pf.isMono ? '1' : '0'); sa(rootEl, 'data-orch-latched', st.orchLatched ? '1' : '0');
       sa(rootEl, 'data-compact', st.compactTier || 'wide'); sa(rootEl, 'data-short-viewport', st.shortViewport ? '1' : '0');
-      var actZ = st.hoveredZ !== null && st.availableByZ && st.availableByZ.has(st.hoveredZ) ? st.hoveredZ : (st.selectedAuxIndex === null && st.selectedZ !== null && st.availableByZ && st.availableByZ.has(st.selectedZ) ? st.selectedZ : null);
-      var actAux = Boolean((st.hoveredAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.hoveredAuxIndex] && st.effectiveAuxAll[st.hoveredAuxIndex].id !== 'orchestrator') || (st.hoveredZ === null && st.hoveredAuxIndex === null && st.selectedAuxIndex !== null));
-      if (actZ !== null) sa(rootEl, 'data-active-z', actZ); else rootEl.removeAttribute('data-active-z');
-      if (actAux) sa(rootEl, 'data-active-kind', 'aux'); else rootEl.removeAttribute('data-active-kind');
-      sa(closeBtn, 'aria-label', pk.closeAria); closeBtn.title = pk.closeAria;
+      syncActiveAttrs(st);
+      sa(closeBtn, 'aria-label', pk.closeAria); if (closeBtn.title !== pk.closeAria) closeBtn.title = pk.closeAria;
       syncCells(st); syncAux(st, pk); syncWell(st, pk);
     }
 
     return {
       rootEl: rootEl, drawerEl: drawerEl, shellEl: shellEl, gridEl: gridEl, wellEl: wellEl, spotEl: spotEl, cellByZ: cellByZ,
-      sync: sync, setPrismReflect: setPrismReflect, triggerEnterFx: triggerEnterFx, triggerSelectFx: triggerSelectFx, stopFx: stopFx,
+      sync: sync, syncHover: syncHover, setPrismReflect: setPrismReflect, triggerEnterFx: triggerEnterFx, triggerSelectFx: triggerSelectFx, stopFx: stopFx,
       refreshCursor: function (syncNow) { shellRect = null; lastCurKey = ''; posCursor(actEffBtn, Boolean(syncNow)); },
-      destroy: function () { setPrismReflect(false); stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastCellsSig = ''; lastAuxSig = ''; lastEffSig = ''; lastCurKey = ''; },
+      destroy: function () { setPrismReflect(false); stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastSt = lastPk = null; lastCellsSig = ''; lastAuxSig = ''; lastEffSig = ''; lastCurKey = ''; },
     };
   }
 

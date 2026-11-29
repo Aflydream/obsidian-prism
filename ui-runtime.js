@@ -148,12 +148,13 @@ return clean;
 const writeSavedCfg = (obj) => { const s = SJ(obj); LS.setItem(STORAGE_PRISM_KEY, s); LS.setItem(STORAGE_LEGACY_V3_KEY, s); };
 
 const readLsObj = (k) => safeParseJsonObj(LS.getItem(k));
-const loadSettings = (base, explicitOverride = null) => {
+const loadSettings = (base, explicitOverride = null, readOnly = false) => {
 try {
 const cleanBase = expandSettingAliases(stripRuntimeMetaKeys(base)), baseJson = SJ(cleanBase);
 const prevBaseRaw = LS.getItem(STORAGE_FILE_CFG_KEY), prevBaseObj = safeParseJsonObj(prevBaseRaw);
 const savedLegacyColon = readLsObj(STORAGE_LEGACY_COLON_KEY), savedPrism = readLsObj(STORAGE_PRISM_KEY);
 const mergedSaved = { ...(readLsObj(STORAGE_LEGACY_V3_KEY) || {}), ...(savedLegacyColon || {}), ...(savedPrism || {}) };
+if (readOnly) return normalizeConfigShape({ ...cleanBase, ...(prevBaseObj || {}), ...mergedSaved });
 let savedMutated = false;
 if (prevBaseObj) for (const [k, v] of O.entries(cleanBase)) if (SJ(prevBaseObj[k]) !== SJ(v)) { O.assign(mergedSaved, expandSettingAliases({ [k]: v })); savedMutated = true; }
 if (explicitOverride && typeof explicitOverride === 'object') {
@@ -1578,7 +1579,7 @@ const h = de(), had = ha(h, RESIZE_ATTR);
 if (had) runGuardedMut(() => { ra(h, RESIZE_ATTR); raAll(RZ_A); });
 if (had && triggerSync && !destroyed) { markRim(); dirtyFlags.a = true; if (hasTt) dirtyFlags.c = true; scheduleSync(); }
 };
-const scheduleResizingEnd = () => { cT(resizeEndTm); resizeEndTm = ST(() => finishResizing(true), 120); };
+const scheduleResizingEnd = (ms = 120) => { cT(resizeEndTm); resizeEndTm = ST(() => finishResizing(true), ms); };
 const markResizingRoot = () => {
 const h = de();
 if (h && !ha(h, RESIZE_ATTR)) runGuardedMut(() => {
@@ -1588,10 +1589,10 @@ s(fe(qs(D, S_SBS)));
 qaE(D, '.agy-composer-footer', (f) => { s(f); s(fe(f)); qaE(f, 'button,button>span', s); });
 });
 };
-const bumpResizingPulse = () => {
+const bumpResizingPulse = (ms = 120) => {
 if (destroyed) return;
 markResizingRoot();
-if (!splitDragActive) scheduleResizingEnd();
+if (!splitDragActive) scheduleResizingEnd(ms);
 };
 const isSplitResizeHandle = (el) => {
 if (!el) return false;
@@ -1614,7 +1615,10 @@ return !!cl(el, '[data-testid="bottom-terminal-panel-resize-handle"],[data-testi
     const prev = ha(s, AX_A), [f, l] = axCh(s), tr = ga(s, 'data-split-transition');
     const next = !!(tr !== 'maximizing' && tr !== 'restoring' && tr !== 'closing' && f && l && f !== l && axV(f) && axV(l));
     tA(s, AX_A, next);
-    if (next !== prev && axInit && anim && !splitDragActive) streamChoreoCtl.triggerSplitTransition?.(s, next);
+    if (next !== prev && axInit && anim && !splitDragActive) {
+      getDomBus()?.bumpScrollBusy?.(520);
+      streamChoreoCtl.triggerSplitTransition?.(s, next);
+    }
     axInit = true;
     return next !== prev;
   };
@@ -1875,11 +1879,12 @@ if (hb) dirtyAddedRoots.add(el);
           const cv = verifyConv(); if (!cv) return false;
           const cp = qs(cv, `${TK_SUB_SEL}, ${S_RP}`) ? measureCrabClearanceAll() : null;
           runGuardedMut(() => { if (cp) syncComposers({ cp }, false); stampBgCmdWrap(cv); syncBleedTables(); sc.syncThinkingSparks(latestPrimaryModelInfo, latestPaneModelMap); syncDs(); sc.syncHeroCCaustics(); });
-          scheduleHostEnhancerSync(false, { f: true }); smoothCaretCtl.queue(false, false, false);
+          smoothCaretCtl.queue(false, false, false);
           return true;
-        }, 140, () => {
+        }, 250, () => {
           const cv = verifyConv(); if (!cv) return;
-          runGuardedMut(() => syncHostAnimatedIcons([cv]));
+          runGuardedMut(() => { syncHostAnimatedIcons([cv]); syncOffscreenRunningIo(); });
+          scheduleHostEnhancerSync(false, { f: true });
           syncWf();
           if (getThoughtTranslateMode() !== 'off') safe(() => getTh()?.scan?.());
         });
@@ -1891,7 +1896,7 @@ if (hb) dirtyAddedRoots.add(el);
       }
       if (f || g) ensureSettingsSection();
       if (frc || t) ensurePulseBridge(!!(f || t));
-      if (effectiveFull || s || c || o || r) syncOffscreenRunningIo();
+      if (!deferHeavyConvWork && (effectiveFull || s || c || o || r)) syncOffscreenRunningIo();
     });
     if (effectiveFull || c || r || routeJumped) safe(() => W.__agPrismPeriodicPicker?.onHostTriggerChanged?.());
     if (!deferHeavyConvWork && (frc || l || b || t || s || g || o)) {
@@ -1971,7 +1976,12 @@ if (hb) dirtyAddedRoots.add(el);
   const onWinPointerMove = (ev) => safe(() => { wakeWinBlur(); if (!isDragSuspendedRoot()) prismRimCtl.onPointerMove(ev); });
   const onWinPointerUp = () => safe(() => { if (!destroyed) { streamChoreoCtl.prepareConvPressDip?.(null); if (splitDragActive) { splitDragActive = false; scheduleResizingEnd(); } } });
   const onWinResize = () => safe(() => { if (!destroyed) { markRim(); smoothCaretCtl.bumpMetricsEpoch(); smoothCaretCtl.queue(false, false, true); if (hasTt) { dirtyFlags.c = true; scheduleSync(); } } });
-  const onWinStorage = (ev) => safe(() => { if (!destroyed && (ev?.key === STORAGE_PRISM_KEY || ev?.key === STORAGE_FILE_CFG_KEY)) { cfg = loadSettings(currentBaseConfig); markAllDirty(); applyRootAttrs(); scheduleSync(); } });
+  const onWinStorage = (ev) => safe(() => {
+    if (destroyed || (ev?.key !== STORAGE_PRISM_KEY && ev?.key !== STORAGE_FILE_CFG_KEY)) return;
+    const nextCfg = loadSettings(currentBaseConfig, null, true);
+    if (SJ(nextCfg) === SJ(cfg)) return;
+    cfg = nextCfg; markAllDirty(); applyRootAttrs(); scheduleSync();
+  });
   const cPoll = () => { if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; } };
   const onDocVisibilityChange = () => safe(() => {
     if (destroyed) return;
@@ -2199,7 +2209,7 @@ if (isElementLike(tgt)) {
 if (!ctxCache) ctxCache = new Map();
 pCtx = ctxCache.get(tgt);
 if (!pCtx) {
-if (isThoughtIsolatedNode(tgt) || isOwnPluginNode(tgt) || isHoverCardNode(tgt)) pCtx = { k: true };
+if (isThoughtIsolatedNode(tgt) || isOwnPluginNode(tgt) || isHoverCardNode(tgt) || cl(tgt, '.file-viewer-root,.monaco-editor')) pCtx = { k: true };
 else {
 const p = !!(cl(tgt, S_IB));
 pCtx = { k: false, c: !!(cl(tgt, S_CV)), p, e: p && !!(cl(tgt, '[contenteditable="true"]')), s: inSbP(tgt), r: inSbRow(tgt), d: !!(cl(tgt, S_DLG)), m: !!(cl(tgt, MODEL_PANEL_SEL)) };
@@ -2216,7 +2226,7 @@ const scanList = (list, isAdd) => {
 if (!list || !list.length) return;
 for (let j = 0; j < list.length; j++) {
 const node = list[j];
-if (!isElementLike(node) || isThoughtIsolatedNode(node) || isOwnPluginNode(node, !!pCtx) || isHoverCardNode(node)) continue;
+if (!isElementLike(node) || isThoughtIsolatedNode(node) || isOwnPluginNode(node, !!pCtx) || isHoverCardNode(node) || clHas(node, 'code-line') || clHas(node, 'file-viewer-root')) continue;
 const nt = tidOf(node);
 if (inEditor && !nt && !isTkOrQHit(node)) { const t = tagU(node); if (t !== 'BUTTON' && t !== 'STYLE' && t !== 'IMG') continue; }
 if (isAdd && nt === T_SBR && ga(node, 'data-selected') === 'true') stSbRun(node);
@@ -2241,6 +2251,7 @@ scanList(rN, false);
 }
 }
 if (caretDirty) { smoothCaretCtl.invalidateSelection?.(); if (isCaretOn() && !dirtyFlags.c) smoothCaretCtl.queue(false); }
+if (dirtyFlags.o && !hadModelPanelOpen) { const mp = qs(D, MODEL_PANEL_SEL); if (mp) runGuardedMut(() => { hadModelPanelOpen = true; syncModelMenuRootAttrs(mp); syncMP(latestPrimaryModelInfo); }); }
 if (urgentTk && !convMount) syncTakeoverNow();
 if (anyRelevant && (O.values(dirtyFlags).some(Boolean) || dirtyTurboRoots.size > 0)) scheduleSync();
 } catch {}
@@ -2368,7 +2379,7 @@ if (lifecycleStarted && !destroyed) restartPollTimer();
 markAllDirty(); lastAbsorbedSyncKey = ''; applyRootAttrs(true); runSync(true);
 return true;
 },
-sync() { if (!destroyed) { lastAbsorbedSyncKey = ''; runSync(true); } },
+sync(mode) { if (destroyed) return; if (mode === 'composer') { dirtyFlags.c = true; scheduleSync(); return; } lastAbsorbedSyncKey = ''; runSync(true); },
 syncHomeStudio() { if (destroyed) return; resolveHomeStudioCtl(); if (!lifecycleStarted) return; markAllDirty(); runSync(true); },
 detachHomeStudio: disposeActiveHomeStudio,
 syncTelemetry() { if (destroyed) return; ensurePulseBridge(true); syncAbsorbedModules(true); },

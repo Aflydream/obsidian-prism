@@ -1011,7 +1011,7 @@ test('style.css hygiene & PR #10 / P0-1 / P0-2 CSS contracts (0 :has(), 0 non-AS
     'style.css must not match data-ag-cs-resizing on <html> to avoid broad subtree style invalidation'
   );
   assert.ok(
-    css.includes('html[data-ag-cs-model-menu="1"] :is([data-ag-cs-model-submenu="1"],[data-testid="context-menu-submenu-popup"]){z-index:65 !important;}'),
+    css.includes('html[data-ag-cs-model-menu="1"] :is([data-ag-cs-model-submenu="1"],:where(.agy-overlay)[data-testid="context-menu-submenu-popup"]){z-index:65 !important;}'),
     'style.css must elevate PR #10 model submenu & context-menu-submenu-popup to z-index:65 above overlay z-index:60'
   );
 });

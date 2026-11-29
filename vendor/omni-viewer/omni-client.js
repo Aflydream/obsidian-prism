@@ -2445,6 +2445,7 @@
         return true;
       }
       if (root.querySelector?.(AUX_FILE_VIEW_SELECTOR)) return true;
+      if (root.querySelector?.('.file-viewer-root,.monaco-editor')) return false;
       for (const ch of Array.from(root.children || [])) {
         if (ch.hasAttribute?.('data-ag-prism-omni-owned')) continue;
         const txt = String(ch.textContent || '');
@@ -2529,7 +2530,7 @@
       const autoShells = [];
       for (const sh of shellPool) {
         if (sh.querySelector?.(AUX_FILE_VIEW_SELECTOR)) continue;
-        const txt = String(sh.textContent || '');
+        const txt = sh.querySelector?.('.file-viewer-root,.monaco-editor') ? '' : String(sh.textContent || '');
         const hasHostError = txt.length > 0 && txt.length < 4096 && HOST_AUX_ERROR_RE.test(txt);
         if (hasHostError) {
           pushUnique(sh);
@@ -2662,7 +2663,7 @@ const tid = cur.getAttribute?.('data-testid');
 if (tid === 'agent-input-box' || tid === 'conversation-row-sidebar' || tid === 'conversation-list-sidebar' || tid === 'project-header') return finish(true);
 if (cur.parentElement?.getAttribute?.('data-testid') === 'sidebar-split' && cur === cur.parentElement.firstElementChild) return finish(true);
 const cls = typeof cur.className === 'string' ? cur.className : '';
-if (cls && (cls.indexOf('ag-prism-thought-') !== -1 || cls.indexOf('ag-omni-') !== -1 || cls.indexOf('ces-root') !== -1 || cls.indexOf('ag-cs-stream-chunk') !== -1 || cls.indexOf('ag-cs-code-scan') !== -1 || cls.indexOf('ag-cs-crab') !== -1 || cls.indexOf('ag-cs-conv-aura-host') !== -1 || cls.indexOf('ag-cs-ripple-host') !== -1 || cls.indexOf('ag-anim-icon') !== -1 || cls.indexOf('ag-cs-thinking-spark') !== -1 || cls.indexOf('ag-cs-prism-rim-cv') !== -1 || cls.indexOf('ag-cs-smooth-caret') !== -1 || cls.indexOf('ag-v2-mascot-') !== -1 || cls.indexOf('ag-v2-chroma-fx') !== -1)) return finish(true);
+if (cls && (cls.indexOf('ag-prism-thought-') !== -1 || cls.indexOf('ag-omni-') !== -1 || cls.indexOf('ces-root') !== -1 || cls.indexOf('ag-cs-stream-chunk') !== -1 || cls.indexOf('ag-cs-code-scan') !== -1 || cls.indexOf('ag-cs-crab') !== -1 || cls.indexOf('ag-cs-conv-aura-host') !== -1 || cls.indexOf('ag-cs-ripple-host') !== -1 || cls.indexOf('ag-anim-icon') !== -1 || cls.indexOf('ag-cs-thinking-spark') !== -1 || cls.indexOf('ag-cs-prism-rim-cv') !== -1 || cls.indexOf('ag-cs-smooth-caret') !== -1 || cls.indexOf('ag-v2-mascot-') !== -1 || cls.indexOf('ag-v2-chroma-fx') !== -1 || (!sawExplicitScan && (cls.indexOf('file-viewer-root') !== -1 || cls.indexOf('code-line') !== -1)))) return finish(true);
 }
 return finish(false);
 }
@@ -2823,6 +2824,10 @@ W.addEventListener?.('blur', onWindowBlurOrScroll); W.addEventListener?.('resize
 const domAttrFilter = ['data-ag-cs-spark-streaming', 'data-ag-cs-thought-streaming', 'data-active-file-uri', 'data-file-uri', 'data-uri', 'data-file-path'];
 const onDomMutations = (mutations) => {
 const batchIgnored = typeof WeakMap === 'function' ? new WeakMap() : null;
+for (const rec of mountedAuxSwitches) {
+const raw = extractAuxFileRef(rec.hostEl);
+if (raw && parseFileUriToPath(raw).filePath !== rec.filePath) scheduleIncrementalScan(rec.hostEl);
+}
 const auxCache = mountedAuxSwitches.size > 0 ? new Map() : null;
 const inAuxSplit = (el) => {
 if (!el) return false;

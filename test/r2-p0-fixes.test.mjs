@@ -358,7 +358,7 @@ test('Redteam P0 #1: js-mangler distinguishes LHS/RHS in declarations (free var 
   assert.ok(/export class ExportedBox\b/.test(mangled2), `export class name must not be mangled: ${mangled2}`);
 });
 
-test('Redteam P0 #2: periodic-picker-stub stays <2KB, renders first-frame [10Ne] mini-keycap badges, blocks short-click (<260ms) 3D open, and opens smoothly on >=260ms hold', async () => {
+test('Redteam P0 #2: periodic-picker-stub stays <2KB, renders first-frame [10Ne] mini-keycap badges, blocks short-click (<420ms) 3D open, and opens smoothly on >=420ms hold', async () => {
   const stubSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-picker-stub.js'), 'utf8');
   assert.ok(Buffer.byteLength(stubSrc, 'utf8') < 2048, `periodic-picker-stub.js must be <2048B, got ${Buffer.byteLength(stubSrc, 'utf8')}B`);
   assert.equal(/[^\x00-\x7f]/.test(stubSrc), false, 'periodic-picker-stub.js must be pure ASCII');
@@ -436,7 +436,7 @@ test('Redteam P0 #2: periodic-picker-stub stays <2KB, renders first-frame [10Ne]
   assert.equal(neBadge.children[1].textContent, 'Ne');
   assert.ok(cBadge && cBadge.getAttribute('data-z') === '6' && cBadge.getAttribute('data-symbol') === 'C');
 
-  // 2) 短按 (<260ms): pointerdown -> 立刻 pointerup -> 置 autoOpen=false, releasedEarly=true，绝不弹 3D 键盘
+  // 2) Short release cancels pending open before the 420ms hold threshold.
   for (const fn of listeners.get('pointerdown') || []) fn({ target: neonBtn, button: 0 });
   assert.equal(win.__agPeriodicPendingOpen.autoOpen, true);
   for (const fn of listeners.get('pointerup') || []) fn({ target: neonBtn });
@@ -457,13 +457,13 @@ test('Redteam P0 #2: periodic-picker-stub stays <2KB, renders first-frame [10Ne]
     open: (trig) => openCalls.push(trig),
   };
   vm.runInNewContext(fullExpr, win);
-  assert.equal(openCalls.length, 0, 'Short click (<260ms) must NEVER open 3D keyboard when full bundle loads');
+  assert.equal(openCalls.length, 0, 'Short click (<420ms) must NEVER open 3D keyboard when full bundle loads');
   assert.equal(win.__agPrismPeriodicStub, undefined, 'Upgrade must destroy stub cleanly');
 
-  // 3) 长按 (>=260ms): pointerDownAt 距今 320ms 且未提前松手 -> 完整包接管时正确打开 3D 键盘
-  win.__agPeriodicPendingOpen = { trigger: neonBtn, pointerDownAt: Date.now() - 320, autoOpen: true, releasedAt: 0, releasedEarly: false };
+  // 3) A 450ms hold must open when the full bundle takes over.
+  win.__agPeriodicPendingOpen = { trigger: neonBtn, pointerDownAt: Date.now() - 450, autoOpen: true, releasedAt: 0, releasedEarly: false };
   vm.runInNewContext(fullExpr, win);
-  assert.equal(openCalls.length, 1, 'Hold >=260ms must smoothly open 3D keyboard on full bundle handoff');
+  assert.equal(openCalls.length, 1, 'Hold >=420ms must smoothly open 3D keyboard on full bundle handoff');
   assert.equal(openCalls[0], neonBtn);
   stub.destroy();
 });

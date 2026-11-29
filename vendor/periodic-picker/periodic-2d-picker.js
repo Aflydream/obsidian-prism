@@ -69,20 +69,20 @@
     var effByZ = new Map(), effByAux = new Map(), comZ = null, comAuxBadge = null, telemetry = null;
     var hold = null, ringOn = false, replaying = false, pendLpBtn = null;
     var supMs = 0, supBtn = null, trailMs = 0, trailBtn = null;
-    var badgeTm = 0, lockTm = 0, resizeRaf = 0, pendOpenOff = null, pendVerifyTm = 0;
+    var badgeTm = 0, lockTm = 0, resizeRaf = 0, pendOpenOff = null, pendVerifyTm = 0, lastHydrateAt = 0;
     var themeObs = null, liveModelMgr = null, rmMql = null, rmHandler = null;
     var cachedW = (rt && Number(rt.innerWidth)) || 1024, cachedH = (rt && Number(rt.innerHeight)) || 800;
     var dLs = [], rLs = [];
 
-    function onD(t, fn, cap) { if (doc && doc.addEventListener) { doc.addEventListener(t, fn, Boolean(cap)); dLs.push([t, fn, Boolean(cap)]); } }
-    function onR(t, fn, cap) { if (rt && rt.addEventListener) { rt.addEventListener(t, fn, Boolean(cap)); rLs.push([t, fn, Boolean(cap)]); } }
+    function onD(t, fn, opt) { if (doc && doc.addEventListener) { var o = typeof opt === 'object' ? opt : Boolean(opt); doc.addEventListener(t, fn, o); dLs.push([t, fn, o]); } }
+    function onR(t, fn, opt) { if (rt && rt.addEventListener) { var o = typeof opt === 'object' ? opt : Boolean(opt); rt.addEventListener(t, fn, o); rLs.push([t, fn, o]); } }
     function unbind() {
       for (var i = 0; i < dLs.length; i += 1) if (doc && doc.removeEventListener) doc.removeEventListener(dLs[i][0], dLs[i][1], dLs[i][2]);
       for (var j = 0; j < rLs.length; j += 1) if (rt && rt.removeEventListener) rt.removeEventListener(rLs[j][0], rLs[j][1], rLs[j][2]);
       dLs.length = 0; rLs.length = 0;
     }
     function isLock(b) { return isFn(br.isModelTriggerLocked) && Boolean(br.isModelTriggerLocked(b, doc)); }
-    function syncHost() { try { if (rt && rt.__agPrism && isFn(rt.__agPrism.sync)) rt.__agPrism.sync(); } catch (e) {} }
+    function syncHost() { try { if (rt && rt.__agPrism && isFn(rt.__agPrism.sync)) rt.__agPrism.sync('composer'); } catch (e) {} }
     function syncRim() { try { if (rt && isFn(rt.__agPrismRimSync)) rt.__agPrismRimSync(); } catch (e) {} syncHost(); }
     function curMotionTier() { return isFn(sty.resolveEffectiveMotion) ? sty.resolveEffectiveMotion(doc, rt) : 'standard'; }
     function closeDelayMs(tier) { return tier === 'subtle' ? 120 : tier === 'ultra' ? 210 : 175; }
@@ -146,8 +146,11 @@
         if (badgeTm) clrT(badgeTm);
         badgeTm = setT(function () {
           badgeTm = 0;
-          if (!dead && curMode === 'on') { syncBadges(); if (view) { hydrate(anchorBtn); syncView(); } }
-        }, Math.max(16, Number(delayMs) || 40));
+          if (!dead && curMode === 'on') {
+            syncBadges();
+            if (view) { hydrate(anchorBtn); syncView(); }
+          }
+        }, Math.max(16, Number(delayMs) || 40, view ? 260 - (Date.now() - lastHydrateAt) : 0));
         return;
       }
       if (badgeTm) return;
@@ -177,6 +180,7 @@
     }
 
     function hydrate(btn) {
+      lastHydrateAt = Date.now();
       hostCtx = br.readHostModelContext(btn, rt, doc);
       var mOpts = hostCtx && Array.isArray(hostCtx.modelOptions) ? hostCtx.modelOptions : [];
       var eIdx = hostCtx ? hostCtx.effortIndex : null;
@@ -223,6 +227,7 @@
         inferOrchCompactBadgeFromHost: inferOrchBadge, anchorBtn: anchorBtn, onAfterCommit: syncBadges,
       });
       if (r) { comZ = r.activeCommittedElementZ; comAuxBadge = r.activeCommittedAuxBadge; }
+      lastHydrateAt = Date.now();
       syncBadges(); syncHost();
     }
 
@@ -303,9 +308,9 @@
           view = vw.createPeriodic2dView({
             doc: doc, root: rt, catalog: cat, styleApi: sty,
             callbacks: {
-              onElementHover: function (z) { if (hovZ !== z || hovAux !== null) { hovZ = z; hovAux = null; syncView(); } },
-              onAuxHover: function (i) { if (hovAux !== i || hovZ !== null) { hovAux = i; hovZ = null; syncView(); } },
-              onHoverClear: function () { if (hovZ !== null || hovAux !== null) { hovZ = null; hovAux = null; syncView(); } },
+              onElementHover: function (z) { if (hovZ !== z || hovAux !== null) { hovZ = z; hovAux = null; if (!view || !view.syncHover || !view.syncHover(hovZ, hovAux)) syncView(); } },
+              onAuxHover: function (i) { if (hovAux !== i || hovZ !== null) { hovAux = i; hovZ = null; if (!view || !view.syncHover || !view.syncHover(hovZ, hovAux)) syncView(); } },
+              onHoverClear: function () { if (hovZ !== null || hovAux !== null) { hovZ = null; hovAux = null; if (!view || !view.syncHover || !view.syncHover(hovZ, hovAux)) syncView(); } },
               onElementClick: onElClick, onAuxClick: onAuxClick, onEffortClick: onEffClick, onClose: close,
             },
           });
@@ -376,6 +381,17 @@
       var pid = m.pointerId !== undefined ? m.pointerId : 1;
       var pt = typeof m.pointerType === 'string' && m.pointerType ? m.pointerType : 'mouse';
       supMs = 0; supBtn = null; trailMs = 0; trailBtn = null;
+      // A released tap has already been classified: toggle once, without
+      // replaying five input events through React and its layout effects.
+      var ctx = br.readHostModelContext(btn, rt, doc);
+      if (ctx && isFn(ctx.setIsOpen)) {
+        try {
+          if (isFn(btn.focus)) btn.focus({ preventScroll: true });
+          ctx.setIsOpen(!m.wasNativeMenuOpen);
+          armTrail(btn);
+          return true;
+        } catch (e) {}
+      }
 
       var ok = false; replaying = true;
       try {
@@ -408,21 +424,11 @@
     function onDown(ev) {
       if (isMod(ev)) return;
       var tgt = sy.normTarget(ev.target);
-      var hb = tgt && isFn(tgt.closest) ? tgt.closest('.ag-pp-mini-keycap') : null;
-      if (hb && !br.isInsideExcludedZone(hb)) {
-        var bt = hb.closest('button,[role="button"]') || br.matchModelTriggerButton(hb, rt, doc);
-        if (isLock(bt)) { if (view) close(); return; }
-        cancelHold(false); pendLpBtn = null; armSup(bt || hb); sy.stopEv(ev);
-        if (view) close(); else open(bt);
-        return;
-      }
       if (view && sy.isIn(view.rootEl, tgt)) return;
       var trig = br.matchModelTriggerButton(tgt, rt, doc);
       if (!trig) { if (view) close(); return; }
       if (isLock(trig)) { cancelHold(false); if (view) close(); return; }
       sy.stopEv(ev); cancelHold(false); pendLpBtn = null; trailMs = 0; trailBtn = null;
-      if (br.setHoldTooltipSuppression) br.setHoldTooltipSuppression(doc, true);
-      if (br.suppressNativeTooltip) br.suppressNativeTooltip(doc, trig, true);
       var sx = Number(ev.clientX) || 0, sy0 = Number(ev.clientY) || 0;
       var st = {
         btn: trig, wasOpen: Boolean(view), wasNativeMenuOpen: sy.isNativeMenuOpen(doc, trig, view ? view.rootEl : null),
@@ -433,6 +439,7 @@
       st.rTm = setT(function () {
         if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; }
         st.rTm = 0;
+        if (br.suppressNativeTooltip) br.suppressNativeTooltip(doc, trig, true);
         st.ring = sy.spawnHoldRing(doc, rt, sty, trig, reqRaf, HOLD_OPEN_MS, HOLD_RING_MS);
         if (st.ring) ringOn = true;
       }, HOLD_RING_MS);
@@ -554,8 +561,8 @@
       try { delete rt.__agPeriodicPendingOpen; } catch (e) { rt.__agPeriodicPendingOpen = null; }
       var dAt = Number(po.pointerDownAt) || 0, age = Date.now() - dAt;
       if (!po.autoOpen || po.releasedEarly || !Number.isFinite(age) || age < 0 || age >= 2500) return;
-      if (po.releasedAt) { if (Number(po.releasedAt) - dAt >= 260) try { open(po.trigger || null); } catch (e) {} return; }
-      if (!po.trigger || age >= 260 || !doc || !doc.addEventListener) { try { open(po.trigger || null); } catch (e) {} return; }
+      if (po.releasedAt) { if (Number(po.releasedAt) - dAt >= HOLD_OPEN_MS) try { open(po.trigger || null); } catch (e) {} return; }
+      if (!po.trigger || age >= HOLD_OPEN_MS || !doc || !doc.addEventListener) { try { open(po.trigger || null); } catch (e) {} return; }
       var trig = po.trigger, wasOpenAtMount = sy.isNativeMenuOpen(doc, trig, null), done = false, tm = 0;
       var off = function () {
         if (done) return; done = true; if (tm) { clrT(tm); tm = 0; }
@@ -575,17 +582,17 @@
         }, 85);
       };
       pendOpenOff = off; doc.addEventListener('pointerup', onPendUp, true); doc.addEventListener('pointercancel', off, true);
-      tm = setT(function () { if (!done) { off(); if (!dead && curMode === 'on') try { open(trig || null); } catch (e) {} } }, Math.max(16, 260 - age));
+      tm = setT(function () { if (!done) { off(); if (!dead && curMode === 'on') try { open(trig || null); } catch (e) {} } }, Math.max(16, HOLD_OPEN_MS - age));
     }
 
     function activate() {
       if (!doc || !doc.documentElement) return;
       doc.documentElement.setAttribute(sty.ROOT_MARKER_ATTR, '1'); sty.ensureStyles(doc);
       onD('pointerdown', onDown, true); onD('mousedown', onMouseDown, true);
-      onD('pointermove', onMove, true); onD('pointerup', onUp, true);
+      onD('pointermove', onMove, { capture: true, passive: true }); onD('pointerup', onUp, true);
       onD('pointercancel', onCancel, true); onD('contextmenu', onCancel, true);
       onD('mouseup', onSupClick, true); onD('click', onSupClick, true);
-      onD('keydown', onKey, true); onR('resize', onResize, false);
+      onD('keydown', onKey, true); onR('resize', onResize, { passive: true });
       watchTheme(); syncBadges();
     }
 

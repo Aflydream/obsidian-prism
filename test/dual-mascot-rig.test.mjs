@@ -3228,7 +3228,9 @@ test('peek 探头姿态深度（PEEK_Y=7）与输入框顶边裁切保护（不�
   const peekLine = css.split('\n').find((l) => l.startsWith('.ag-cs-crab[data-ag-mascot-peek="1"],')) || '';
   assert.ok(peekLine.includes('z-index:8 !important;'), 'peek 规则必须保留 z-index:8 !important');
   assert.ok(peekLine.includes('pointer-events:none !important;'), 'peek 规则必须保留 pointer-events:none !important');
-  assert.ok(peekLine.includes('clip-path:inset(-48px -24px 8px -24px)!important;'), 'peek 规则必须通过底部 clip-path 裁切防止压过输入框顶边穿帮');
+  assert.ok(!peekLine.includes('clip-path:'), 'Opening a model menu must allow clicks through without clipping a standing mascot');
+  const clipLine = css.split('\n').find((l) => l.startsWith('.ag-cs-crab[data-ag-mascot-peek="1"]{')) || '';
+  assert.ok(clipLine.includes('clip-path:inset(-48px -24px 8px -24px)!important;'), 'Only the actual peek pose should clip the mascot at the composer edge');
 });
 
 test('高频 setRimLight 鼠标横扫经像素/强度/方向量化防抖抑制重绘风暴，且静止态心跳跳过冗余重绘', () => {

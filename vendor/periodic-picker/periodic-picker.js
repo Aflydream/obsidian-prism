@@ -428,7 +428,7 @@
       function syncPrismHostUi() {
         try {
           if (root && root.__agPrism && typeof root.__agPrism.sync === 'function') {
-            root.__agPrism.sync();
+            root.__agPrism.sync('composer');
           }
         } catch (e) {}
       }
@@ -6231,8 +6231,8 @@
             var setT = root && typeof root.setTimeout === 'function' ? root.setTimeout.bind(root) : (typeof setTimeout === 'function' ? setTimeout : null);
             var clrT = root && typeof root.clearTimeout === 'function' ? root.clearTimeout.bind(root) : (typeof clearTimeout === 'function' ? clearTimeout : null);
             if (po.releasedAt) {
-              if (Number(po.releasedAt) - downAt >= 260) { try { open(po.trigger || null); } catch (_e) {} }
-            } else if (!po.trigger || pa >= 260 || !doc || typeof doc.addEventListener !== 'function' || !setT) {
+              if (Number(po.releasedAt) - downAt >= HOLD_OPEN_DELAY_MS) { try { open(po.trigger || null); } catch (_e) {} }
+            } else if (!po.trigger || pa >= HOLD_OPEN_DELAY_MS || !doc || typeof doc.addEventListener !== 'function' || !setT) {
               try { open(po.trigger || null); } catch (_e) {}
             } else {
               var pendingDone = false;
@@ -6249,7 +6249,7 @@
                 if (pendingDone) return;
                 cancelPending();
                 if (!isDestroyed && currentMode === 'on') { try { open(po.trigger || null); } catch (_e) {} }
-              }, Math.max(16, 260 - pa));
+              }, Math.max(16, HOLD_OPEN_DELAY_MS - pa));
             }
           }
         }

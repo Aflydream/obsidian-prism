@@ -468,8 +468,10 @@ function createCh1Templates({
       };
       const r = () => String(D.readyState || '');
       const h = () => T(() => {
-        const a = S(W.location?.href) ? W.location.href : ''; if (!a) return 'ok';
-        const l = a.toLowerCase(), t = String(D.title || ''), x = 'reject', k = 'ok';
+        const x = 'reject', k = 'ok';
+        if (T(() => W.top && W.top !== W)) return x;
+        const a = S(W.location?.href) ? W.location.href : ''; if (!a) return k;
+        const l = a.toLowerCase(), t = String(D.title || '');
         if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/.test(l)) return x;
         if (/^(?:vscode-file|app):\\/\\/|^about:/.test(l)) return /^(?:untitled|launchpad)$/i.test(t.trim()) || /\\/launchpad(?:\\.html)?(?:[?#]|$)/.test(l) ? x : k;
         const z = /^(https?):\\/\\/(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(\\/[^?#]*)?(?:[?#]|$)/.exec(l);

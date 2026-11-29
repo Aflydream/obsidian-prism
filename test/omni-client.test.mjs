@@ -1299,7 +1299,7 @@ test('auto-previews normal .html/.htm/.svg in aux-pane-split without error banne
   };
   fileShell.__reactFiber$host = { return: fiberState };
   const editorBox = document.createElement('div');
-  editorBox.className = 'monaco-editor-host';
+  editorBox.className = 'monaco-editor file-viewer-root';
   editorBox.textContent = '<!doctype html><h1>Preview Me</h1>';
   fileShell.appendChild(editorBox);
   rightPane.appendChild(fileShell);

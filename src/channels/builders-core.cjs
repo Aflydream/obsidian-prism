@@ -17,6 +17,7 @@ const {
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
+const { compileStaticStylesheet } = require('../compiler/static-stylesheet.cjs');
 const {
   CHANNEL_OMNI_SIDEBAR_HOST_GUARD,
   CHANNEL_MAIN_FRAME_HOST_GUARD,
@@ -449,7 +450,8 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
       fileEntries: [{ rel: 'vendor/inline-diff/inline-diff-client.js', fullPath: clientPath }],
       opts,
       compileFn: () => {
-        const minCode = minifySingleSource(fs.readFileSync(clientPath, 'utf8'), { allowMemberProps: false });
+        const source = compileStaticStylesheet(fs.readFileSync(clientPath, 'utf8'), 'INLINE_DIFF_CSS');
+        const minCode = minifySingleSource(source, { allowMemberProps: false });
         const codeHash = computeHash(minCode);
         return { minCode, codeHash };
       },

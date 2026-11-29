@@ -465,14 +465,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         const ageMs = now - downAt;
         if (ageMs < 0 || ageMs >= 2500) return;
         if (pending.releasedAt) {
-          if (Number(pending.releasedAt) - downAt >= 260) inst.open(pending.trigger || undefined);
+          if (Number(pending.releasedAt) - downAt >= 420) inst.open(pending.trigger || undefined);
           return;
         }
-        if (ageMs >= 260) {
+        if (ageMs >= 420) {
           inst.open(pending.trigger || undefined);
           return;
         }
-        // 拉包快于 260ms 且用户仍按住不放：补齐剩余长按时长，中途松手则静默取消防短按误弹
+        // Match the mounted picker's 420ms hold threshold during bundle handoff.
         if (typeof setTimeout === 'function' && typeof document.addEventListener === 'function') {
           let done = false;
           const cleanup = () => {
@@ -492,7 +492,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
               const st = typeof inst.getStatus === 'function' ? inst.getStatus() : null;
               if (!st || (st.status !== 'off' && st.status !== 'destroyed')) inst.open(pending.trigger || undefined);
             } catch {}
-          }, Math.max(16, 260 - ageMs));
+          }, Math.max(16, 420 - ageMs));
         }
       } catch {}
     };

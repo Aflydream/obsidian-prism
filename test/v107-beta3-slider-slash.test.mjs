@@ -212,6 +212,7 @@ function createDomEnv(opts = {}) {
         while (cur) { if (cur === el) return true; cur = cur.parentElement; }
         return false;
       },
+      matches(sel) { return matchesAny(el, sel); },
       closest(sel) {
         let cur = el;
         while (cur) { if (matchesAny(cur, sel)) return cur; cur = cur.parentElement; }
@@ -841,6 +842,12 @@ test('6. slider-coexist skips self-injected glyphs/owned nodes in open menu, mod
   ctl.sync({ effortSliderModule: 'on' });
   const mo = env.observers[0];
   const baseScans = ctl.getState().perfStats.executedScans;
+  const docQuery = env.doc.querySelector;
+  let menuQueries = 0;
+  env.doc.querySelector = (selector) => {
+    if (selector.includes('.ces-menu-section')) menuQueries++;
+    return docQuery(selector);
+  };
 
   // 1) Self-injected .ag-cs-panel-row-glyph & [data-ag-owned="1"] inserted into open menu row -> 0 rescans
   const glyph = env.makeEl('span', { className: 'ag-cs-model-glyph ag-cs-panel-row-glyph', attrs: { 'data-ag-owned': '1' } });
@@ -856,11 +863,15 @@ test('6. slider-coexist skips self-injected glyphs/owned nodes in open menu, mod
     mo.trigger([{ type: 'childList', target: unrelatedDiv, addedNodes: [], removedNodes: [] }]);
   }
   assert.equal(ctl.getState().perfStats.executedScans, baseScans, 'Self-injected glyphs, ces-ag-section & unrelated nodes must trigger 0 rescans while menu is open');
+  assert.equal(menuQueries, 0, 'Unrelated mutation batches must not scan the document for an open menu');
 
   // Genuine submenu [role="menu"] insertion MUST still trigger immediate scan
   const subMenu = env.makeEl('div', { attrs: { role: 'menu' } });
   mo.trigger([{ type: 'childList', target: env.body, addedNodes: [subMenu], removedNodes: [] }]);
   assert.equal(ctl.getState().perfStats.executedScans, baseScans + 1, 'Genuine submenu insertion must still trigger scan');
+  panel.remove();
+  mo.trigger([{ type: 'childList', target: env.body, addedNodes: [], removedNodes: [panel] }]);
+  assert.equal(ctl.getState().perfStats.executedScans, baseScans + 2, 'Removed menu must still flush cleanup immediately');
   ctl.destroy();
 
   // 2) model-glyph-crystal caches knob getBoundingClientRect() during high-frequency pointer moves
@@ -941,7 +952,7 @@ test('6. slider-coexist skips self-injected glyphs/owned nodes in open menu, mod
 test('7. upstream-client (P1-2): Orchestrator L2 planner switch triggers __agPrism.sync() and restores orchestrator-effort-bar when switching back to non-tunable planner', () => {
   const env = createDomEnv();
   let prismSyncCalls = 0;
-  env.win.__agPrism = { sync() { prismSyncCalls += 1; } };
+  env.win.__agPrism = { sync(scope) { assert.equal(scope, 'composer', 'Effort changes must avoid a full conversation refresh'); prismSyncCalls += 1; } };
 
   const neonLow = { label: 'Gemini 4 Neon (Low)', modelId: 'n-low', value: 11 };
   const neonHigh = { label: 'Gemini 4 Neon (High)', modelId: 'n-high', value: 12 };
@@ -988,7 +999,17 @@ test('7. upstream-client (P1-2): Orchestrator L2 planner switch triggers __agPri
   env.body.appendChild(panel);
   panel.__reactFiber$p12 = { memoizedProps: { value: selectorCtx }, return: null };
 
+  const queryAll = env.doc.querySelectorAll;
+  let triggerQueries = 0;
+  env.doc.querySelectorAll = (selector) => {
+    if (selector === '[data-testid="model-selector-trigger"],button[aria-label^="Select model"]') triggerQueries++;
+    return queryAll(selector);
+  };
   const inst = upstreamLib.installAntigravityObserver({ document: env.doc, window: env.win, MutationObserver: env.win.MutationObserver });
+  assert.equal(triggerQueries, 1, 'Mount and nested visual callbacks must share one trigger lookup');
+  triggerQueries = 0;
+  inst.rescan();
+  assert.equal(triggerQueries, 1, 'A later scan must discover the current trigger once');
   const activeRow = panel.querySelector('.ces-ag-effort-row');
   assert.ok(activeRow, 'slider row must mount');
   assert.equal(trigger.getAttribute('data-ces-orch-b'), 'gemini');
@@ -1032,6 +1053,17 @@ test('7. upstream-client (P1-2): Orchestrator L2 planner switch triggers __agPri
   assert.equal(activeRow.getAttribute('data-row-hidden'), 'true', 'slider row must be hidden when switching to non-tunable Auto planner');
   assert.equal(activeRow.getAttribute('aria-hidden'), 'true');
   assert.ok(prismSyncCalls > syncBeforeAuto, 'switching to Auto planner must invoke win.__agPrism.sync()');
+
+  // Host rerenders can replace the button between scans; do not retain a stale trigger.
+  subMenu.dispatchEvent({ type: 'click', target: subClaude });
+  trigger.remove();
+  const replacement = env.makeEl('button', { attrs: { 'data-testid': 'model-selector-trigger' } });
+  replacement.appendChild(env.makeEl('span', { className: 'min-w-0', text: 'Orchestrator' }));
+  env.body.appendChild(replacement);
+  triggerQueries = 0;
+  inst.rescan();
+  assert.equal(triggerQueries, 1, 'Replacing a trigger must start a fresh discovery');
+  assert.equal(replacement.getAttribute('data-ces-orch-b'), 'claude', 'The replacement trigger must receive the live planner state');
 
   inst.stop();
 });

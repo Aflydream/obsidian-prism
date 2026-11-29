@@ -2419,3 +2419,99 @@ test('perf guard 23: ui-runtime isolates model-selector-panel mount (df.o) and i
     'scheduleSync highPri must include dirtyFlags.mp for crisp panel hover/update paint'
   );
 });
+
+test('perf guard 24: GPU overlay/model-popup animations, zero-overshoot sidebar & post-glide conv entry', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  assert.ok(
+    css.includes('html[data-ag-cs-style] .agy-overlay[data-ag-cs-model-overlay="1"]{backdrop-filter:none!important;transition:none!important;transform-origin:0 100%!important;will-change:transform,opacity}') &&
+      css.includes('& .agy-overlay[data-ag-cs-model-overlay="1"]{animation:ag-m-pop .17s var(--ag-ease-out) both!important}') &&
+      css.includes('@keyframes ag-m-pop{0%{opacity:0;transform:translate3d(0,6px,0) scale(.97)}to{opacity:1;transform:none}}'),
+    'model overlay must drop per-frame backdrop-filter blur and use dedicated GPU spring-pop keyframe'
+  );
+  assert.ok(
+    css.includes('&:is([data-starting-style],[data-ending-style]){opacity:0!important;transform:translate3d(0,4px,0)!important;animation:none!important}') &&
+      css.includes('@keyframes ag-cs-row-stagger{0%{opacity:0;transform:translate3d(0,4px,0)}to{opacity:1;transform:none}}'),
+    'generic overlay transitions and row-stagger keyframes must avoid scale-on-blur shimmer and release compositor layers at transform:none'
+  );
+  assert.ok(
+    css.includes('& [data-testid="sidebar-split"]>div:first-child{contain:style;background:var(--sidebar,var(--ag-cs-sidebar))!important;transition:width .2s var(--ag-ease-out),flex-basis .2s var(--ag-ease-out)}'),
+    'sidebar collapse/expand must use zero-overshoot ease-out on width/flex-basis only'
+  );
+  const scSrc = fs.readFileSync(path.join(ROOT, 'stream-choreography.js'), 'utf8');
+  assert.ok(
+    scSrc.includes("!qs(ov, '[data-testid=\"model-selector-panel\"]')"),
+    'stream-choreography must skip model overlays in lens measurement to avoid mid-flight origin snap and row stagger'
+  );
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  assert.ok(
+    uiSrc.includes('}, 250, () => {') &&
+      uiSrc.includes('if (!deferHeavyConvWork && (effectiveFull || s || c || o || r)) syncOffscreenRunningIo();') &&
+      uiSrc.includes('if (dirtyFlags.o && !hadModelPanelOpen) { const mp = qs(D, MODEL_PANEL_SEL);') &&
+      uiSrc.includes("if (mode === 'composer') { dirtyFlags.c = true; scheduleSync(); return; }"),
+    'ui-runtime must defer heavy conv-entry work past 240ms slide-in, stamp model overlay attrs on frame-0, and support lightweight composer-scoped sync'
+  );
+  const p2Style = fs.readFileSync(path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-2d-style.js'), 'utf8');
+  const p2View = fs.readFileSync(path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-2d-view.js'), 'utf8');
+  const p2Picker = fs.readFileSync(path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-2d-picker.js'), 'utf8');
+  assert.ok(
+    p2Style.includes("P + 'spot::before{content:\"\";position:absolute;top:-156px;left:-156px;width:312px;height:312px;") &&
+      p2Style.includes('contain:layout style paint;') &&
+      p2Style.includes('contain:layout style;will-change:transform,opacity;'),
+    '2D periodic picker must render astrolabe spotlight via compositor-only translate3d pseudo-layer, contain well/grid, and promote shell compositor layer'
+  );
+  assert.ok(
+    p2View.includes('function syncHover(hz, ha)') &&
+      p2Picker.includes("rt.__agPrism.sync('composer')") &&
+      p2Picker.includes("onD('pointermove', onMove, { capture: true, passive: true })"),
+    '2D periodic picker must use hover fast-path, composer-scoped host sync, and passive pointermove listeners'
+  );
+  // Prevent cross-window/subframe localStorage ping-pong storm & right-sidebar 500ms slide thrash
+  assert.ok(
+    uiSrc.includes('const loadSettings = (base, explicitOverride = null, readOnly = false) => {') &&
+      uiSrc.includes('if (readOnly) return normalizeConfigShape({ ...cleanBase, ...(prevBaseObj || {}), ...mergedSaved });') &&
+      uiSrc.includes('const nextCfg = loadSettings(currentBaseConfig, null, true);') &&
+      uiSrc.includes('if (SJ(nextCfg) === SJ(cfg)) return;') &&
+      uiSrc.includes("cl(tgt, '.file-viewer-root,.monaco-editor')") &&
+      uiSrc.includes('getDomBus()?.bumpScrollBusy?.(520);'),
+    'ui-runtime must handle storage events read-only with no-op dedup, skip file-viewer/monaco code-line churn, and defer low-pri MO during split transition'
+  );
+  const hostI18nSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'host-i18n-runtime.js'), 'utf8');
+  assert.ok(
+    hostI18nSrc.includes("'file-viewer-root', 'code-line', 'code-gutter'") &&
+      hostI18nSrc.includes("yieldFrame ? { priority: 'background', delay: 16 } : { priority: 'background' }"),
+    'host-i18n must ignore .file-viewer-root / .code-line / .code-gutter and yield continuation slices across frames'
+  );
+  const omniSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'omni-viewer', 'omni-client.js'), 'utf8');
+  assert.ok(
+    omniSrc.includes("sh.querySelector?.('.file-viewer-root,.monaco-editor')"),
+    'omni-client must skip .file-viewer-root/.monaco-editor shells when scanning aux pane textContent'
+  );
+  const ch1Tpl = fs.readFileSync(path.join(ROOT, 'src', 'compiler', 'ch1-templates.cjs'), 'utf8');
+  assert.ok(
+    ch1Tpl.includes('if (T(() => W.top && W.top !== W)) return x;'),
+    'Ch1 host gate must reject subframes (window.top !== window) so sidecar/about:blank iframes never boot ui-runtime'
+  );
+  // Live VM verification: Ch1 inject wrapper rejects about:blank subframe as skipped-non-host
+  const cdpMod = require(path.join(ROOT, 'cdp.js'));
+  const ch1Expr = cdpMod.buildInjectExpression(cdpMod.DEFAULT_CONFIG);
+  const subWin = {
+    location: { href: 'about:blank' },
+    top: {},
+    document: {
+      title: '',
+      readyState: 'complete',
+      documentElement: { setAttribute() {}, hasAttribute: () => false, removeAttribute() {} },
+      head: { appendChild() {} },
+      body: { classList: { contains: () => false } },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    addEventListener() {},
+  };
+  const subRes = vm.runInNewContext(ch1Expr, { window: subWin, document: subWin.document, globalThis: subWin, setTimeout, clearTimeout });
+  assert.equal(subRes.status, 'skipped-non-host', 'Subframe about:blank must be rejected with skipped-non-host');
+  assert.equal(subWin.__agPrism, undefined, 'Subframe must not mount __agPrism runtime');
+});

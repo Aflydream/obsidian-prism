@@ -798,7 +798,8 @@ states.push([r, run]);
       const ks = splitEl?.children, n = ks?.length || 0;
       if (n < 2 || !canGpuMotion() || suppressEntryMotionUntil > nowOf()) return;
       const l = ks[0], r = ks[n - 1], s = n > 2 ? ks[1] : null, hs = [];
-      if (r && r !== l) hs.push(trackA(wa(r, [kf(32, 0, 1, 0), K1], 240, SP, 'backwards'), splitAnims));
+      const hasHole = !!(r && (ga(r, 'data-has-browser-hole') === 'true' || qs(r, '[data-has-browser-hole="true"]')));
+      if (r && r !== l) hs.push(trackA(wa(r, hasHole ? [{ opacity: 0 }, { opacity: 1 }] : [kf(24, 0, 1, 0), { transform: 'none', opacity: 1 }], 240, 'cubic-bezier(.16,1,.3,1)', 'backwards'), splitAnims));
       if (s) hs.push(trackA(wO(s, 180), splitAnims));
       deferPlay(hs, splitAnims);
     };
@@ -1211,7 +1212,7 @@ if (!isMotionStandardOrUltra() || !d) return [];
 const cands = new Set([...qsa(d, '.agy-overlay, .agy-fastpick, [data-testid="context-menu-popup"], [data-testid="context-menu-submenu-popup"]')]);
 for (const el of qsa(d, S_OVP)) { const p = peOf(el); if (p && tagOf(p) === 'DIV') cands.add(p); }
 const freshNew = [], bus = getBus();
-for (const ov of cands) if (!ha(ov, 'data-hover-card-popup') && !seenOverlays.has(ov) && !bus?.isSkipped?.(ov)) freshNew.push(ov);
+for (const ov of cands) if (!ha(ov, 'data-hover-card-popup') && ga(ov, 'data-ag-cs-model-overlay') !== '1' && !qs(ov, '[data-testid="model-selector-panel"]') && !seenOverlays.has(ov) && !bus?.isSkipped?.(ov)) freshNew.push(ov);
 if (!freshNew.length) return [];
 const trig = resolveTriggerOriginCoords(heroState.lastTriggerOrigin);
 return freshNew.map((ov) => ({ ov, rect: trig ? rectOf(ov) : null }));
