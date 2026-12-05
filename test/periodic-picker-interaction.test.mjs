@@ -16,8 +16,12 @@ const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
 
 const LOAD_2D = [
   'model-catalog.js',
+  'host-model-context.js',
   'host-bridge.js',
+  'trigger-gesture.js',
   'orch-live-badge.js',
+  'drawer-motion.js',
+  'selection-effects.js',
   'periodic-2d-style.js',
   'periodic-2d-view.js',
   'periodic-2d-sync.js',
@@ -27,7 +31,9 @@ const LOAD_3D = [
   'pbr-grain-assets.js',
   'audio-fx.js',
   'model-catalog.js',
+  'host-model-context.js',
   'host-bridge.js',
+  'trigger-gesture.js',
   'orch-live-badge.js',
   'oled-cyber-screen.js',
   'keyboard-3d-gl.js',
@@ -373,15 +379,16 @@ function createInteractionSandbox({ borderRadius = '9999px', rect = { left: 100,
     { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high' },
     { label: 'Gemini 4 Argon (High)', modelId: 'gemini-4-argon-high' },
   ];
+  const setIsOpenCalls = [];
   win.__agPeriodicMockHost = {
     selectedModel: opts[1],
     modelOptions: opts,
-    setIsOpen() {},
+    setIsOpen(v) { setIsOpenCalls.push(v); },
     onSelectModel(o) { this.selectedModel = o; triggerBtn.textContent = o.label; },
   };
 
   return {
-    win, doc, triggerBtn, rafs, timers, waapiCalls,
+    win, doc, triggerBtn, rafs, timers, waapiCalls, setIsOpenCalls,
     get getTotalLengthCalls() { return getTotalLengthCalls; },
     PointerEvent: MockPointerEvent,
     MouseEvent: MockMouseEvent,
@@ -428,7 +435,7 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   assert.ok(mk3d.includes('pointer-events:none'), '3D .ag-pp-mini-keycap must be pointer-events:none');
   assert.equal(css3d.includes('html[data-ag-pp-open="1"] .ag-pp-mini-keycap{pointer-events:auto'), false, '3D must not re-enable pointer-events on .ag-pp-mini-keycap while open');
 
-  // 2) 2D Controller: short tap on .ag-pp-mini-keycap replays native click, never instant-opens; 420ms hold toggles
+  // 2) 2D Controller: short tap on .ag-pp-mini-keycap invokes native dropdown without opening 2D picker; 420ms hold toggles
   const sb2 = createInteractionSandbox();
   sb2.load(LOAD_2D);
   const ctrl2 = sb2.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb2.win, doc: sb2.doc, mode: 'on' });
@@ -440,12 +447,12 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   badge2.dispatchEvent(new sb2.PointerEvent('pointerdown', { clientX: 112, clientY: 694 }));
   sb2.advance(60);
   badge2.dispatchEvent(new sb2.PointerEvent('pointerup', { clientX: 112, clientY: 694 }));
-  assert.equal(ctrl2.isOpen(), false, '2D short tap (<400ms) on badge must NOT open 2D picker');
-  assert.equal(nativeClicks2.length, 1, '2D short tap on badge must replay native dropdown click');
+  assert.equal(ctrl2.isOpen(), false, '2D short tap (<420ms) on badge must NOT open 2D picker');
+  assert.equal(sb2.setIsOpenCalls.filter(Boolean).length + nativeClicks2.length, 1, '2D short tap on badge must open native dropdown');
 
   badge2.dispatchEvent(new sb2.PointerEvent('pointerdown', { clientX: 112, clientY: 694 }));
-  sb2.advance(120);
-  assert.ok(sb2.doc.querySelector('.ag-pp-hold-ring'), '2D hold must spawn full-pill ring at 110ms');
+  sb2.advance(320);
+  assert.ok(sb2.doc.querySelector('.ag-pp-hold-ring'), '2D hold must spawn ring at 320ms feedback threshold');
   // Mid-hold drift >12px must cancel ring & active rAF cleanly
   sb2.triggerBtn.dispatchEvent(new sb2.PointerEvent('pointermove', { clientX: 132, clientY: 694 }));
   assert.equal(sb2.doc.querySelector('.ag-pp-hold-ring'), null, '2D pointer drift >12px must immediately remove hold ring');
@@ -453,16 +460,17 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   sb2.triggerBtn.dispatchEvent(new sb2.PointerEvent('pointercancel', { clientX: 132, clientY: 694 }));
 
   badge2.dispatchEvent(new sb2.PointerEvent('pointerdown', { clientX: 112, clientY: 694 }));
-  sb2.advance(120);
-  assert.ok(sb2.doc.querySelector('.ag-pp-hold-ring'), '2D hold must spawn full-pill ring at 110ms');
-  sb2.advance(310);
+  sb2.advance(320);
+  assert.ok(sb2.doc.querySelector('.ag-pp-hold-ring'), '2D hold must spawn ring at 320ms');
+  sb2.advance(110);
   assert.equal(ctrl2.isOpen(), true, '2D 420ms hold on trigger/badge must open 2D picker');
-  assert.equal(sb2.doc.querySelector('.ag-pp-hold-ring'), null, '2D hold ring must clean up on open');
+  sb2.advance(150);
+  assert.equal(sb2.doc.querySelector('.ag-pp-hold-ring'), null, '2D hold ring must clean up after completion fade');
   sb2.triggerBtn.dispatchEvent(new sb2.PointerEvent('pointerup', { clientX: 112, clientY: 694 }));
-  assert.equal(nativeClicks2.length, 1, '2D long-press release must not replay native click');
+  assert.equal(sb2.setIsOpenCalls.filter(Boolean).length + nativeClicks2.length, 1, '2D long-press release must not replay native click');
   ctrl2.destroy();
 
-  // 3) 3D Controller: 0ms pointerdown on .ag-pp-mini-keycap while open does NOT instant-close; short tap replays native click; 420ms hold closes
+  // 3) 3D Controller: 0ms pointerdown on .ag-pp-mini-keycap while open does NOT instant-close; short tap opens native menu; 420ms hold closes
   const sb3 = createInteractionSandbox();
   sb3.load(LOAD_3D);
   const ctrl3 = sb3.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb3.win, doc: sb3.doc, mode: 'on' });
@@ -477,12 +485,12 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   sb3.advance(60);
   badge3.dispatchEvent(new sb3.PointerEvent('pointerup', { clientX: 112, clientY: 694 }));
   assert.equal(ctrl3.isOpen(), false, '3D short tap while open closes picker to hand off to native dropdown');
-  assert.equal(nativeClicks3.length, 1, '3D short tap on badge must replay native click');
+  assert.equal(sb3.setIsOpenCalls.filter(Boolean).length + nativeClicks3.length, 1, '3D short tap on badge must open native dropdown');
 
   assert.equal(ctrl3.open(sb3.triggerBtn), true);
   badge3.dispatchEvent(new sb3.PointerEvent('pointerdown', { clientX: 112, clientY: 694 }));
-  sb3.advance(120);
-  assert.ok(sb3.doc.querySelector('.ag-pp-hold-ring'), '3D hold must spawn full-pill ring at 110ms');
+  sb3.advance(320);
+  assert.ok(sb3.doc.querySelector('.ag-pp-hold-ring'), '3D hold must spawn ring at 320ms');
   sb3.triggerBtn.dispatchEvent(new sb3.PointerEvent('pointermove', { clientX: 132, clientY: 694 }));
   assert.equal(sb3.doc.querySelector('.ag-pp-hold-ring'), null, '3D pointer drift >12px must remove hold ring via handle.remove()');
   sb3.triggerBtn.dispatchEvent(new sb3.PointerEvent('pointercancel', { clientX: 132, clientY: 694 }));
@@ -491,7 +499,7 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   sb3.advance(430);
   assert.equal(ctrl3.isOpen(), false, '3D 420ms long-press while open must collapse 3D picker');
   sb3.triggerBtn.dispatchEvent(new sb3.PointerEvent('pointerup', { clientX: 112, clientY: 694 }));
-  assert.equal(nativeClicks3.length, 1, '3D long-press close must not trigger native dropdown click');
+  assert.equal(sb3.setIsOpenCalls.filter(Boolean).length + nativeClicks3.length, 1, '3D long-press close must not trigger native dropdown click');
   ctrl3.destroy();
 
   // 4) Stub: strictly < 2048 B, treats badge and trigger uniformly (short tap sets releasedEarly=true, hold keeps autoOpen=true)
@@ -513,50 +521,44 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   stub.destroy();
 });
 
-test('Full-pill optical hold ring (2D & 3D): pathLength=1 zero-reflow (0 getTotalLength), WAAPI primary (0 rAF) + normalized rAF fallback & reduced-motion static fallback', () => {
+test('Full-pill optical hold ring (2D & 3D): pathLength=100 zero-reflow (0 getTotalLength), WAAPI primary (0 rAF) + CSS transition rAF fallback & reduced-motion static fallback', () => {
   const verifyRing = (label, spawnFn, sb) => {
-    // A) WAAPI path: True capsule pill (206x28, border-radius: 9999px) -> pad=2 => 210x32, inner 208x30, r=15
+    // A) WAAPI path: inset ring inside trigger button (206x28, border-radius: 9999px -> rx=13)
     sb.setWaapi(true);
     sb.setBorderRadius('9999px');
     const waapiStart = sb.waapiCalls.length;
     const hdlWaapi = spawnFn();
     assert.ok(hdlWaapi && hdlWaapi.el, `${label} [WAAPI]: must return ring handle with DOM element`);
-    assert.equal(hdlWaapi.el.style.width, '210px', `${label}: pad=2 must produce width=210px`);
-    assert.equal(hdlWaapi.el.style.height, '32px', `${label}: pad=2 must produce height=32px`);
-    assert.equal(hdlWaapi.el.style.left, '98px', `${label}: left must offset by -pad`);
-    assert.equal(hdlWaapi.el.style.top, '678px', `${label}: top must offset by -pad`);
+    assert.equal(hdlWaapi.el.parentNode, sb.triggerBtn, `${label}: ring must mount inside trigger button`);
 
     const svgW = hdlWaapi.el.querySelector('svg');
-    assert.equal(svgW.getAttribute('viewBox'), '0 0 210 32');
     const rectsW = svgW.querySelectorAll('rect');
-    assert.equal(rectsW.length, 2, `${label}: must render hairline track + optical arc rect`);
+    assert.equal(rectsW.length, 2, `${label}: must render track + optical arc rect`);
     const [trackW, progW] = rectsW;
-    assert.equal(trackW.getAttribute('stroke-width'), '0.9', `${label}: track stroke-width must be 0.9`);
-    assert.equal(progW.getAttribute('stroke-width'), '1.4', `${label}: optical arc stroke-width must be 1.4`);
+    assert.equal(trackW.getAttribute('stroke-width'), '2', `${label}: track stroke-width must be 2`);
+    assert.equal(progW.getAttribute('stroke-width'), '2', `${label}: optical arc stroke-width must be 2`);
     assert.equal(progW.getAttribute('stroke-linecap'), 'round');
-    assert.equal(trackW.getAttribute('rx'), '15.00', `${label}: pill endcap rx must equal 15.00`);
-    assert.equal(progW.getAttribute('rx'), '15.00');
-    assert.equal(progW.getAttribute('pathLength'), '1', `${label}: must normalize stroke via pathLength="1"`);
-    assert.equal(progW.getAttribute('stroke-dasharray'), '1', `${label}: must set stroke-dasharray="1"`);
-    assert.equal(progW.getAttribute('stroke-dashoffset'), '1', `${label}: starts at normalized 1 (0% charged)`);
+    assert.equal(trackW.getAttribute('rx'), '13', `${label}: pill endcap rx must equal 13`);
+    assert.equal(progW.getAttribute('rx'), '13');
+    assert.equal(progW.getAttribute('pathLength'), '100', `${label}: must normalize stroke via pathLength="100"`);
+    assert.equal(progW.getAttribute('stroke-dasharray'), '100', `${label}: must set stroke-dasharray="100"`);
     assert.equal(sb.getTotalLengthCalls, 0, `${label}: must perform 0 synchronous getTotalLength() reflows`);
-    assert.equal(sb.rafs.size, 0, `${label} [WAAPI]: must schedule 0 rAF loops when prog.animate is available`);
-    assert.equal(sb.waapiCalls.length, waapiStart + 1, `${label} [WAAPI]: must invoke prog.animate once`);
+    assert.equal(sb.rafs.size, 0, `${label} [WAAPI]: must schedule 0 rAF loops when animate is available`);
+    assert.equal(sb.waapiCalls.length, waapiStart + 2, `${label} [WAAPI]: must invoke progress & opacity animations`);
     const animRec = sb.waapiCalls[waapiStart];
-    assert.equal(hdlWaapi.anim, animRec, `${label} [WAAPI]: must expose WAAPI anim instance on handle`);
-    assert.deepEqual(JSON.parse(JSON.stringify(animRec.keyframes)), [{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], `${label} [WAAPI]: keyframes must animate 1 -> 0`);
-    assert.deepEqual(JSON.parse(JSON.stringify(animRec.options)), { duration: 310, easing: 'linear', fill: 'forwards' }, `${label} [WAAPI]: duration must be 420 - 110 = 310ms`);
+    assert.deepEqual(JSON.parse(JSON.stringify(animRec.keyframes)), [{ strokeDashoffset: '100' }, { strokeDashoffset: '0' }], `${label} [WAAPI]: keyframes must animate 100 -> 0`);
+    assert.deepEqual(JSON.parse(JSON.stringify(animRec.options)), { duration: 310, easing: 'linear' }, `${label} [WAAPI]: duration must be 420 - 110 = 310ms`);
     assert.equal(animRec.canceled, false);
     hdlWaapi.remove();
     assert.equal(animRec.canceled, true, `${label} [WAAPI]: handle.remove() must cancel WAAPI animation`);
-    assert.equal(hdlWaapi.anim, null, `${label} [WAAPI]: handle.anim must be cleared after stop/remove`);
     assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null);
 
     // WAAPI + reduced motion / motion="off" -> 0 WAAPI calls, 0 rAFs, static '0'
+    const waapiBeforeRm = sb.waapiCalls.length;
     sb.win._reducedMotion = true;
     const hdlWaapiRm = spawnFn();
     const progWaapiRm = hdlWaapiRm.el.querySelectorAll('rect')[1];
-    assert.equal(sb.waapiCalls.length, waapiStart + 1, `${label} [WAAPI]: prefers-reduced-motion must trigger 0 animations`);
+    assert.equal(sb.waapiCalls.length, waapiBeforeRm, `${label} [WAAPI]: prefers-reduced-motion must trigger 0 animations`);
     assert.equal(sb.rafs.size, 0, `${label} [WAAPI]: prefers-reduced-motion must schedule 0 rAFs`);
     assert.equal(progWaapiRm.getAttribute('stroke-dashoffset'), '0');
     assert.equal(progWaapiRm.getAttribute('opacity'), '0.78');
@@ -566,43 +568,37 @@ test('Full-pill optical hold ring (2D & 3D): pathLength=1 zero-reflow (0 getTota
     sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
     const hdlWaapiOff = spawnFn();
     const progWaapiOff = hdlWaapiOff.el.querySelectorAll('rect')[1];
-    assert.equal(sb.waapiCalls.length, waapiStart + 1, `${label} [WAAPI]: motion="off" must trigger 0 animations`);
+    assert.equal(sb.waapiCalls.length, waapiBeforeRm, `${label} [WAAPI]: motion="off" must trigger 0 animations`);
     assert.equal(sb.rafs.size, 0, `${label} [WAAPI]: motion="off" must schedule 0 rAFs`);
     assert.equal(progWaapiOff.getAttribute('stroke-dashoffset'), '0');
     assert.equal(progWaapiOff.getAttribute('opacity'), '0.78');
     hdlWaapiOff.remove();
     sb.doc.documentElement.removeAttribute('data-ag-cs-motion');
 
-    // B) Non-WAAPI fallback path: normalized 1 -> 0 rAF progression
+    // B) Non-WAAPI fallback path: single rAF kicks CSS stroke-dashoffset transition
     sb.setWaapi(false);
     sb.setBorderRadius('9999px');
     const hdl = spawnFn();
     assert.ok(hdl && hdl.el, `${label} [rAF]: must return ring handle with DOM element`);
     const prog = hdl.el.querySelectorAll('rect')[1];
-    assert.equal(prog.getAttribute('pathLength'), '1');
-    assert.equal(prog.getAttribute('stroke-dasharray'), '1');
-    assert.equal(prog.getAttribute('stroke-dashoffset'), '1', `${label} [rAF]: starts at normalized 1 (0% charged)`);
+    assert.equal(prog.getAttribute('pathLength'), '100');
+    assert.equal(prog.getAttribute('stroke-dasharray'), '100');
+    assert.equal(prog.getAttribute('stroke-dashoffset'), '100', `${label} [rAF]: starts at normalized 100 (0% charged)`);
     assert.equal(sb.getTotalLengthCalls, 0, `${label} [rAF]: 0 getTotalLength() calls`);
-
-    // performance.now() driven normalized rAF progression: 50% at +155ms, 100% at +310ms -> auto-stops rAF
     assert.equal(sb.rafs.size, 1, `${label} [rAF]: must schedule single rAF when WAAPI unavailable`);
-    sb.flushRaf(155);
-    const midOffset = parseFloat(prog.getAttribute('stroke-dashoffset'));
-    assert.ok(Math.abs(midOffset - 0.5) < 0.02, `${label} [rAF]: 50% elapsed must advance normalized dashoffset to ~0.5 (got ${midOffset})`);
-    assert.equal(sb.rafs.size, 1, `${label} [rAF]: continues rAF while < 100%`);
-    sb.flushRaf(155);
-    assert.equal(prog.getAttribute('stroke-dashoffset'), '0', `${label} [rAF]: 100% elapsed must reach dashoffset '0'`);
-    assert.equal(sb.rafs.size, 0, `${label} [rAF]: must stop rAF loop cleanly upon completion`);
+    sb.flushRaf(16);
+    assert.equal(prog.getAttribute('stroke-dashoffset'), '0', `${label} [rAF]: rAF commits target dashoffset '0'`);
+    assert.equal(sb.rafs.size, 0, `${label} [rAF]: single-shot rAF leaves 0 active loops`);
     hdl.remove();
     assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null);
 
-    // C) Rounded-rect trigger (border-radius: 8px) -> concentric r = 8 + (2 - 1) = 9.00 & mid-charge remove()
+    // C) Rounded-rect trigger (border-radius: 8px) -> rx = 8 - 1 = 7 & mid-charge remove()
     sb.setBorderRadius('8px');
     const hdlRect = spawnFn();
     const progRect = hdlRect.el.querySelectorAll('rect')[1];
-    assert.equal(progRect.getAttribute('rx'), '9.00', `${label}: concentric rounded-rect rx must be parsedR + 1 = 9.00`);
-    assert.equal(progRect.getAttribute('pathLength'), '1');
-    assert.equal(progRect.getAttribute('stroke-dasharray'), '1');
+    assert.equal(progRect.getAttribute('rx'), '7', `${label}: rounded-rect rx must equal parsedR - 1 = 7`);
+    assert.equal(progRect.getAttribute('pathLength'), '100');
+    assert.equal(progRect.getAttribute('stroke-dasharray'), '100');
     assert.equal(sb.rafs.size, 1);
     hdlRect.remove();
     assert.equal(sb.rafs.size, 0, `${label}: handle.remove() must cancel active rAF immediately`);
@@ -619,10 +615,6 @@ test('Full-pill optical hold ring (2D & 3D): pathLength=1 zero-reflow (0 getTota
     sb.doc.documentElement.setAttribute('data-ag-cs-ignore-rm', '1');
     const hdlIgn = spawnFn();
     assert.equal(sb.rafs.size, 1, `${label}: data-ag-cs-ignore-rm="1" must restore live rAF`);
-    sb.doc.hidden = true;
-    sb.flushRaf(80);
-    assert.equal(sb.rafs.size, 0, `${label}: doc.hidden=true must immediately stop rAF at 0fps`);
-    sb.doc.hidden = false;
     hdlIgn.remove();
     sb.doc.documentElement.removeAttribute('data-ag-cs-ignore-rm');
     sb.win._reducedMotion = false;
@@ -642,14 +634,14 @@ test('Full-pill optical hold ring (2D & 3D): pathLength=1 zero-reflow (0 getTota
 
   // Run against 2D periodic-2d-sync.js
   const sb2 = createInteractionSandbox();
-  sb2.load(['periodic-2d-style.js', 'periodic-2d-view.js', 'periodic-2d-sync.js']);
+  sb2.load(['trigger-gesture.js', 'periodic-2d-style.js', 'periodic-2d-view.js', 'periodic-2d-sync.js']);
   const sync2d = sb2.win.__agPeriodic2dView.__sync;
   const sty2d = sb2.win.__agPeriodic2dStyle;
   verifyRing('2D spawnHoldRing', () => sync2d.spawnHoldRing(sb2.doc, sb2.win, sty2d, sb2.triggerBtn, sb2.win.requestAnimationFrame.bind(sb2.win), 420, 110), sb2);
 
   // Run against 3D bento-ui.js
   const sb3 = createInteractionSandbox();
-  sb3.load(['model-catalog.js', 'bento-ui.js']);
+  sb3.load(['model-catalog.js', 'trigger-gesture.js', 'bento-ui.js']);
   const bento3d = sb3.win.__agPeriodicBentoUi;
   verifyRing('3D spawnHoldRing', () => bento3d.spawnHoldRing(sb3.doc, sb3.win, sb3.triggerBtn, sb3.win.requestAnimationFrame.bind(sb3.win), 420, 110), sb3);
 });

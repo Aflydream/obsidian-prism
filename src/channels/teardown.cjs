@@ -55,7 +55,7 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
     '__agPrismHomeRippleHost', '__agPrismModelGlyphCrystal', '__agPrismStreamChoreography',
     '__agPrismRimCanvas', '__agPrismConvAura', '__agPrismSmoothCaret', '__agPrismSvgUtil', '__agPrismRipple', '__agRippleForce2D',
     '__agMotionEngine', '__agAnimatedIcons', '__agCsRippleCore', '__agCsUsageCore', '__agCsI18nCore',
-    '__agPrismDomBus', '__agPrismPerfCaps', '__agPrismReducedMotion', '__agPrismApplyIgnoreReducedMotion',
+    '__agPrismHistoryBuffer', '__agPrismDomBus', '__agPrismPerfCaps', '__agPrismReducedMotion', '__agPrismApplyIgnoreReducedMotion',
     '__agPrismReducedMotionGuard', '__agPrismFontCustomizer', '__agPrismI18nExtBeta4',
     '__agPrismSettingsExtBeta4', '__agPrismRippleWorker', '__agPrismThemeToggle', '__agPrismToggleTheme',
   ]) {

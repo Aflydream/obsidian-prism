@@ -26,7 +26,8 @@ const PERIODIC_PICKER_MODULE_FILES = Object.freeze([
   'pbr-grain-assets.js',
   'audio-fx.js',
   'model-catalog.js',
-  'host-bridge.js',
+  'host-model-context.js', 'host-bridge.js',
+  'trigger-gesture.js',
   'orch-live-badge.js',
   'oled-cyber-screen.js',
   'keyboard-3d-gl.js',
@@ -36,8 +37,10 @@ const PERIODIC_PICKER_MODULE_FILES = Object.freeze([
 
 // Ch8 低功耗 2D 标准元素周期表模块文件清单（默认模式，0 WebGL2 / 0 AudioContext）
 const PERIODIC_PICKER_2D_MODULE_FILES = Object.freeze([
+  'drawer-motion.js', 'selection-effects.js',
   'model-catalog.js',
-  'host-bridge.js',
+  'host-model-context.js', 'host-bridge.js',
+  'trigger-gesture.js',
   'orch-live-badge.js',
   'periodic-2d-style.js',
   'periodic-2d-view.js',
@@ -352,7 +355,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     id: 'workbenchEnhancer', channelNumber: 15, order: 150, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,
     label: 'Workbench Deep-Surface Enhancer',
     configKeys: ['sidebarNavFold', 'scrollBottomMotion', 'sidebarRestyle', 'motionLevel'],
-    files: ['host-workbench-enhancer.js'], mountGlobal: '__agPrismHostEnhancer',
+    files: ['src/runtime/host-style-index.js', 'src/runtime/sidebar-motion.js', 'host-workbench-enhancer.js'], mountGlobal: '__agPrismHostEnhancer',
     respectSkippedByLiveCfg: true, budgetBytes: 72 * 1024,
     probeLines: stdProbe('hasWorkbenchEnhancer', 'workbenchEnhancerCodeHash', '__agPrismHostEnhancer'),
     defaultShouldEnable: shouldEnableWorkbenchEnhancer,

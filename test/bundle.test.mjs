@@ -704,7 +704,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     assert.equal(sandbox.window.__agPrism.getState().cfg.sidebarNavFold, 'on');
     sandbox.window.__agPrismInlineDiffResolve = () => {};
 
-    // Verify html[data-ag-pp-open="1"] toggles mascot peek & window.__agPrism.sync() notifies __agPrismPeriodicPicker.onHostTriggerChanged()
+    // Only the overlay picker needs a peek; the flow drawer moves the roof with the mascot.
     let ppTriggerHits = 0;
     let ppDestroyed = false;
     sandbox.window.__agPrismPeriodicPicker = {
@@ -717,9 +717,19 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     inputBox.removeChild(queuedWrap);
     sandbox.window.__agPrism.sync();
     assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), null, 'Mascot must not peek while periodic picker is closed');
+    const flowDrawer = makeNode('div', { id: 'ag-prism-periodic-picker-root' });
+    flowDrawer.setAttribute('data-in-flow', '1');
+    body.appendChild(flowDrawer);
     html.setAttribute('data-ag-pp-open', '1');
     sandbox.window.__agPrism.sync();
-    assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), '1', 'html[data-ag-pp-open="1"] must switch mascot into peek mode');
+    assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), null, 'The standard flow drawer must keep the mascot standing on its moving roof');
+    flowDrawer.setAttribute('data-in-flow', '0');
+    sandbox.window.__agPrism.sync();
+    assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), '1', 'The 3D overlay must still ask the mascot to yield');
+    flowDrawer.setAttribute('data-in-flow', '1');
+    sandbox.window.__agPrism.sync();
+    assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), null, 'Returning to a flow drawer must clear the overlay yield');
+    flowDrawer.remove();
     assert.ok(ppTriggerHits >= 1, 'window.__agPrism.sync() must notify __agPrismPeriodicPicker.onHostTriggerChanged()');
     html.removeAttribute('data-ag-pp-open');
     sandbox.window.__agPrism.sync();
@@ -1544,7 +1554,7 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     claudeMenuItem.setAttribute('data-ces-model-selected', 'false');
     claudeMenuItem.className = 'agy-overlay-item text-secondary-foreground hover:text-foreground';
 
-    // Switch committed model to Gemini 4 Hydrogen Extra -> hides crystal bar, restores native effort row, updates modelInfo to gemini/xhigh
+    // Switching to a normal model releases crystal controls and restores the native effort row.
     orchOpt.setAttribute('data-selected', 'false');
     hoverHydrogenOpt.setAttribute('data-selected', 'true');
     modelBtn.setAttribute('aria-label', 'Select model, current: Gemini 4 Hydrogen Extra');
@@ -1553,8 +1563,9 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     assert.equal(sandbox.window.__agClaudeStyle.getState().modelInfo?.brand, 'gemini');
     assert.equal(sandbox.window.__agClaudeStyle.getState().modelInfo?.tier, 'xhigh');
     assert.equal(modelPanel.hasAttribute('data-ag-cs-orch-active'), false);
-    assert.equal(orchBar.getAttribute('data-row-hidden'), 'true');
-    assert.equal(cesRow.getAttribute('data-row-hidden'), 'false');
+    assert.equal(modelPanel.querySelector('[data-testid="orchestrator-effort-bar"]'), null);
+    assert.notEqual(cesRow.getAttribute('data-row-hidden'), 'true');
+    assert.notEqual(cesRow.getAttribute('aria-hidden'), 'true');
 
     // Toggling composerRestyle keeps panel rows free of legacy glyphs
     sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, composerRestyle: false });
@@ -4047,8 +4058,10 @@ test('Channel 1 budget (< 684,500 B), periodicModelPicker default standard, styl
   assert.equal(cdp.shouldEnablePeriodicPicker({ periodicModelPicker: 'off' }), false);
   assert.equal(cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'off' }), '');
   assert.deepEqual(cdp.PERIODIC_PICKER_2D_MODULE_FILES, [
+    'drawer-motion.js', 'selection-effects.js',
     'model-catalog.js',
-    'host-bridge.js',
+    'host-model-context.js', 'host-bridge.js',
+    'trigger-gesture.js',
     'orch-live-badge.js',
     'periodic-2d-style.js',
     'periodic-2d-view.js',
@@ -4059,7 +4072,8 @@ test('Channel 1 budget (< 684,500 B), periodicModelPicker default standard, styl
     'pbr-grain-assets.js',
     'audio-fx.js',
     'model-catalog.js',
-    'host-bridge.js',
+    'host-model-context.js', 'host-bridge.js',
+    'trigger-gesture.js',
     'orch-live-badge.js',
     'oled-cyber-screen.js',
     'keyboard-3d-gl.js',

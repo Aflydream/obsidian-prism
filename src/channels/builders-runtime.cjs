@@ -223,22 +223,22 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function readCompiledWorkbenchEnhancerAssets(opts = null) {
-    const filePath = path.join(rootDir, 'host-workbench-enhancer.js');
-    if (!fs.existsSync(filePath)) {
+    const rels = ['src/runtime/host-style-index.js', 'src/runtime/sidebar-motion.js', 'host-workbench-enhancer.js'];
+    const paths = rels.map((rel) => path.join(rootDir, rel));
+    if (paths.some((p) => !fs.existsSync(p))) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
     const clipRel = 'vendor/workbench/overlay-scrollbar-clip.js';
     const clipPath = path.join(rootDir, 'vendor', 'workbench', 'overlay-scrollbar-clip.js');
     const hasClip = fs.existsSync(clipPath);
-    const sig = `v2|${hasClip ? `${getFileSig(clipPath)}|${getFileSig(filePath)}` : getFileSig(filePath)}`;
+    const sig = `v2|${hasClip ? `${getFileSig(clipPath)}|` : ''}${paths.map(getFileSig).join('|')}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('workbenchEnhancer');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
-    const fileEntries = hasClip
-      ? [{ rel: clipRel, fullPath: clipPath }, { rel: 'host-workbench-enhancer.js', fullPath: filePath }]
-      : [{ rel: 'host-workbench-enhancer.js', fullPath: filePath }];
+    const baseEntries = rels.map((rel, i) => ({ rel, fullPath: paths[i] }));
+    const fileEntries = hasClip ? [{ rel: clipRel, fullPath: clipPath }, ...baseEntries] : baseEntries;
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'workbenchEnhancer',
       sig,
@@ -246,11 +246,11 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       opts,
       compileFn: () => {
         const clipMin = hasClip ? minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: true }) : '';
-        const enhRaw = fs.readFileSync(filePath, 'utf8').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '');
+        const enhRaw = paths.map((p) => fs.readFileSync(p, 'utf8').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '')).join(';\n');
         const mangledEnh = serializeTokens(mangleSafeLocals(foldStaticCssConstTokens(tokenizeJs(`(()=>{${enhRaw}})()`))));
         const buildCombined = (bodyExpr) => `'use strict';${CHANNEL_MAIN_FRAME_HOST_GUARD}
 const _w=window,_g=globalThis,_a=()=>_w.__agPrism||_w.__agClaudeStyle,sc=()=>_w.__agPrismScrollbarClip||_g.__agPrismScrollbarClip,_s=()=>{try{const a=_a();typeof a?.syncHostEnhancer==='function'?a.syncHostEnhancer():a?.sync?.()}catch{}};
-const _c=()=>{try{_a()?.detachHostEnhancer?.()}catch{}try{const c=sc();c?.__activeGuard?.destroy?.();c?.c?.(document)}catch{}try{document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.(n=>n.remove())}catch{}for(const g of[_w,_g])try{delete g.__agPrismHostEnhancer;delete g.__agPrismScrollbarClip}catch{}};
+const _c=()=>{try{_a()?.detachHostEnhancer?.()}catch{}try{const c=sc();c?.__activeGuard?.destroy?.();c?.c?.(document)}catch{}try{document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.(n=>n.remove())}catch{}for(const g of[_w,_g])try{delete g.__agPrismHostEnhancer;delete g.__agPrismScrollbarClip;delete g.__agPrismHostStyleIndex;delete g.__agPrismSidebarMotion}catch{}};
 const _d=()=>{try{const c=_a()?.getState?.()?.cfg;return !!(c&&typeof c==='object'&&!(${isEnhancerEnabled})(c))}catch{return !1}};
 const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(document.title||''))))return{ok:!1,status:'skipped-non-host'};if(_d()){_c();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const ex=_w.__agPrismHostEnhancer||_g.__agPrismHostEnhancer;if(ex&&ex.__prismCodeHash===_h){try{_a()?.syncHostEnhancer?.()}catch{}return{ok:!0,reused:!0,codeHash:_h}}_c();_cl&&_cl();${bodyExpr};const mod=_g.__agPrismHostEnhancer||_w.__agPrismHostEnhancer;if(mod&&typeof mod==='object'){sc()?.w?.(mod);mod.__prismCodeHash=_h;for(const g of[_w,_g])try{g.__agPrismHostEnhancer=mod}catch{}}_s();return{ok:!0,status:'mounted',codeHash:_h}};
 if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventListener==='function'){document.addEventListener('DOMContentLoaded',()=>{try{_m()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:_h}}return _m();`;

@@ -25,6 +25,7 @@
     'use strict';
 
     var ROOT_ID = 'ag-prism-periodic-picker-root';
+    var hostDismissEvents = new WeakSet();
     var DEFAULT_MAX_CONTEXT_TOKENS = 524288;
     var EFFORT_MEMORY_KEY = 'ag.prism.effortMemory.v1';
     var EFFORT_MEMORY_CAP = 64;
@@ -774,106 +775,21 @@
       return raw;
     }
 
+    function modelContextApi() {
+      var api = typeof globalThis === 'object' && globalThis.__agPeriodicHostModelContext;
+      if (!api && typeof require === 'function') api = require('./host-model-context.js');
+      return api;
+    }
     function readHostModelContextFromFiber(el) {
-      var startFiber = getReactFiber(el);
-      if (!startFiber) return null;
-      var selectorCtx = null;
-      var innerPopoverProps = null;
-      var outerPopoverProps = null;
-      var conversationId = undefined;
-      var hasConversationSelector = false;
-      var globalModelCtx = null;
-      var cur = startFiber;
+      var api = modelContextApi();
+      return api ? api.read(getReactFiber(el)) : null;
+    }
 
-      for (var step = 0; cur && step < 500; step += 1, cur = cur.return) {
-        var props = cur.memoizedProps;
-        if (!props || typeof props !== 'object') continue;
-        if (!selectorCtx && props.value && typeof props.value === 'object') {
-          var val = props.value;
-          if (val.effortIndex instanceof Map && Array.isArray(val.modelOptions)) {
-            selectorCtx = val;
-          }
-        }
-        if (
-          typeof props.setIsOpen === 'function' &&
-          typeof props.setSelectedModel === 'function' &&
-          Array.isArray(props.modelOptions)
-        ) {
-          if (!innerPopoverProps) innerPopoverProps = props;
-          outerPopoverProps = props;
-        }
-        if (!hasConversationSelector && 'conversationId' in props && 'placement' in props) {
-          hasConversationSelector = true;
-          conversationId = props.conversationId;
-        }
-        if (
-          !globalModelCtx &&
-          props.value &&
-          typeof props.value === 'object' &&
-          typeof props.value.setModelConfigByLabelForConversation === 'function'
-        ) {
-          globalModelCtx = props.value;
-        }
-        if (selectorCtx && outerPopoverProps && hasConversationSelector && globalModelCtx) {
-          break;
-        }
-      }
-
-      if (!selectorCtx && !innerPopoverProps && !outerPopoverProps && !globalModelCtx) return null;
-
-      var modelOptions =
-        (outerPopoverProps && outerPopoverProps.modelOptions) ||
-        (innerPopoverProps && innerPopoverProps.modelOptions) ||
-        (selectorCtx && selectorCtx.modelOptions) ||
-        (globalModelCtx && globalModelCtx.visibleModelConfigs) ||
-        [];
-
-      var selectedModel =
-        (outerPopoverProps && outerPopoverProps.selectedModel) ||
-        (innerPopoverProps && innerPopoverProps.selectedModel) ||
-        (selectorCtx && selectorCtx.selectedModel) ||
-        (globalModelCtx &&
-          (hasConversationSelector && typeof globalModelCtx.getModelConfigForConversation === 'function'
-            ? globalModelCtx.getModelConfigForConversation(conversationId)
-            : globalModelCtx.currentModelConfig)) ||
-        null;
-
-      var pickFn = function (obj, key) {
-        return obj && typeof obj[key] === 'function' ? obj[key] : null;
-      };
-
-      var orchPlanners =
-        selectorCtx && Array.isArray(selectorCtx.orchestratorPlanners) ? selectorCtx.orchestratorPlanners : null;
-      var orchPlannerIndex =
-        selectorCtx && selectorCtx.orchestratorPlannerIndex instanceof Map
-          ? selectorCtx.orchestratorPlannerIndex
-          : null;
-      var orchDef = (selectorCtx && selectorCtx.orchestratorDefaultPlanner) || null;
-      var orchPick =
-        selectorCtx && selectorCtx.orchestratorPick && typeof selectorCtx.orchestratorPick === 'object'
-          ? selectorCtx.orchestratorPick
-          : null;
-
-      return {
-        effortIndex: selectorCtx && selectorCtx.effortIndex instanceof Map ? selectorCtx.effortIndex : null,
-        modelOptions: modelOptions,
-        selectedModel: selectedModel,
-        orchestratorPlanners: orchPlanners,
-        orchestratorPlannerIndex: orchPlannerIndex,
-        orchestratorDefaultPlanner: orchDef,
-        orchestratorPick: orchPick,
-        conversationId: conversationId,
-        setModelConfigByLabelForConversation: pickFn(globalModelCtx, 'setModelConfigByLabelForConversation'),
-        setCurrentModelConfigByLabel: pickFn(globalModelCtx, 'setCurrentModelConfigByLabel'),
-        unwrappedSetSelectedModel:
-          pickFn(outerPopoverProps, 'setSelectedModel') ||
-          pickFn(innerPopoverProps, 'setSelectedModel') ||
-          pickFn(selectorCtx, 'setSelectedModel'),
-        setIsOpen:
-          pickFn(outerPopoverProps, 'setIsOpen') ||
-          pickFn(innerPopoverProps, 'setIsOpen') ||
-          pickFn(selectorCtx, 'setIsOpen'),
-      };
+    function readHostOpenSetter(el, rt) {
+      var mock = rt && rt.__agPeriodicMockHost;
+      if (mock) return readHostModelContext(el, rt, rt.document)?.setIsOpen || null;
+      var api = modelContextApi();
+      return api ? api.readOpenSetter(getReactFiber(el)) : null;
     }
 
     function isInsideExcludedZoneForMenuScan(node) {
@@ -1257,6 +1173,7 @@
       if (ctx && typeof ctx.setIsOpen === 'function') {
         try {
           ctx.setIsOpen(false);
+          return;
         } catch (e) {}
       }
       if (!doc || typeof doc.querySelectorAll !== 'function') return;
@@ -1267,15 +1184,16 @@
         for (var i = 0; i < menus.length; i += 1) {
           var menuEl = menus[i];
           if (menuEl && typeof menuEl.dispatchEvent === 'function' && typeof KeyboardEvent === 'function') {
-            menuEl.dispatchEvent(
-              new KeyboardEvent('keydown', {
+            var event = new KeyboardEvent('keydown', {
                 key: 'Escape',
                 code: 'Escape',
                 keyCode: 27,
                 bubbles: true,
                 cancelable: true,
-              })
-            );
+              });
+            // Host fallback must reach its menu without closing our newly opened drawer.
+            hostDismissEvents.add(event);
+            menuEl.dispatchEvent(event);
           }
         }
       } catch (e) {}
@@ -1711,6 +1629,7 @@
       EXCLUDED_FAMILY_RE: EXCLUDED_FAMILY_RE,
       getReactFiber: getReactFiber,
       readHostModelContextFromFiber: readHostModelContextFromFiber,
+      readHostOpenSetter: readHostOpenSetter,
       readHostModelContextFromDomMenu: readHostModelContextFromDomMenu,
       readHostModelContext: readHostModelContext,
       commitModelOption: commitModelOption,
@@ -1723,6 +1642,7 @@
       matchModelTriggerButton: matchModelTriggerButton,
       readCleanButtonLabel: readCleanButtonLabel,
       dismissNativeHostMenu: dismissNativeHostMenu,
+      isHostDismissEvent: function (event) { return hostDismissEvents.has(event); },
       readHostContextTelemetry: readHostContextTelemetry,
       formatCompactTokensK: formatCompactTokensK,
       parseTokenStringNumber: parseTokenStringNumber,

@@ -2206,6 +2206,50 @@ test('Navigator outline mounts dedicated trigger, yields to Base UI turn tooltip
   }
 });
 
+test('return from a detached history slice preserves the native reattach click and cancels an old glide', () => {
+  const env = createMockEnv();
+  const conv = env.createElement('div', { 'data-testid': 'conversation-view' });
+  const vp = env.createElement('div', { 'data-testid': 'autoscroll-viewport' });
+  const btn = env.createElement('button', { class: 'agy-scroll-bottom' });
+  const spacer = env.createElement('div', { 'data-testid': 'detached-window-spacer' });
+  vp.scrollHeight = 2400;
+  vp.clientHeight = 600;
+  vp.scrollTop = 120;
+  conv.appendChild(vp);
+  conv.appendChild(btn);
+  env.body.appendChild(conv);
+  let id = 0;
+  const frames = new Map();
+  env.win.performance = { now: () => 0 };
+  env.win.requestAnimationFrame = (cb) => { frames.set(++id, cb); return id; };
+  env.win.cancelAnimationFrame = (key) => frames.delete(key);
+  const ctl = enhancerMod.createHostEnhancerController({
+    doc: env.doc, win: env.win,
+    getConfig: () => ({ scrollBottomMotion: 'smooth', motionLevel: 'standard' }),
+  });
+  try {
+    assert.equal(ctl.runFastScrollToBottom(btn), true);
+    assert.equal(btn.hasAttribute('data-ag-scrolling'), true);
+    const glideId = id;
+    vp.appendChild(spacer);
+    let intercepted = false;
+    env.win.dispatchEvent({
+      type: 'click', target: btn,
+      preventDefault() { intercepted = true; },
+      stopPropagation() { intercepted = true; },
+    });
+    assert.equal(intercepted, false, 'native reattach and follow callbacks must receive the click');
+    assert.equal(frames.has(glideId), false, 'an old glide must not move the newly loaded slice');
+    assert.equal(btn.hasAttribute('data-ag-scrolling'), false);
+    assert.equal(vp.scrollTop, 120, 'a historical slice bottom is not the conversation bottom');
+    assert.equal(ctl.runFastScrollToBottom(btn), false);
+    spacer.remove();
+    assert.equal(ctl.runFastScrollToBottom(btn), true, 'already loaded latest messages keep the smooth glide');
+  } finally {
+    ctl.destroy();
+  }
+});
+
 test('Dual-pane .agy-scroll-bottom strict local viewport isolation (subagent/side-question never scrolls main conversation) & local passive scroll scope', () => {
   const env = createMockEnv();
   const split = env.createElement('div', { 'data-testid': 'aux-pane-split' });

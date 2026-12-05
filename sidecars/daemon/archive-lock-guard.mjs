@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { isPidAlive, queryWindowsProcessImageNameSync } from '../../src/daemon/pid-lock.mjs';
+import { acquireProcessFileLock } from '../../src/utils/process-file-lock.cjs';
 
 export const ARCHIVE_LOCK_TTL_MS = 20 * 60 * 1000;
 export const ARCHIVE_HANDOFF_TTL_MS = 30 * 1000;
@@ -112,34 +113,19 @@ export function withArchiveLockGuard(archiveDir, fn, opts = {}, deps = {}) {
   const safeRoot = ensureSafeDirFn(archiveDir);
   const lockPath = path.join(safeRoot, '.archive.lock');
   assertSafeChainFn(lockPath, 'archive lock');
-  const tryAcquire = () => {
-    let fd = null;
-    try {
-      fd = fs.openSync(lockPath, 'wx', 0o600);
-      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }) + '\n', 'utf8');
-      try { fs.fsyncSync(fd); } catch {}
-      fs.closeSync(fd);
-      fd = null;
-      return true;
-    } catch (err) {
-      if (fd !== null) { try { fs.closeSync(fd); } catch {} }
-      if (err && err.code === 'EEXIST') return false;
-      throw err;
-    }
-  };
-  if (!tryAcquire()) {
-    const lockState = tryCleanupStaleLockFile(lockPath, opts, false, assertSafeChainFn);
-    if (lockState.active || !tryAcquire()) {
-      return {
-        ok: false,
-        code: 'ARCHIVE_LOCKED',
-        error: typeof formatLockedError === 'function' ? formatLockedError(lockPath) : `Archive locked: ${lockPath}`,
-      };
-    }
+  const release = acquireProcessFileLock(lockPath, 0, {
+    isOwnerAlive: (pid) => isArchiveOwnerProcessAlive(pid, opts),
+  });
+  if (!release) {
+    return {
+      ok: false,
+      code: 'ARCHIVE_LOCKED',
+      error: typeof formatLockedError === 'function' ? formatLockedError(lockPath) : `Archive locked: ${lockPath}`,
+    };
   }
   try {
     return fn();
   } finally {
-    try { fs.unlinkSync(lockPath); } catch {}
+    release();
   }
 }

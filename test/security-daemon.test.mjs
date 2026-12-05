@@ -480,7 +480,7 @@ test('security-daemon 5: _handleStorageAction refreshes on NaN updatedAt and pro
   }
 });
 
-test('security-daemon 6: writeFileAtomicSync rejects symlink parent directory and symlink target file (including before copyFileSync fallback)', () => {
+test('security-daemon 6: writeFileAtomicSync rejects symlink parent directory and symlink target file and never uses a destructive copy fallback', () => {
   const tmpRoot = makeTempDir('ag-prism-sec-atomic-');
   try {
     const realDir = path.join(tmpRoot, 'real-dir');
@@ -534,16 +534,10 @@ test('security-daemon 6: writeFileAtomicSync rejects symlink parent directory an
       assert.equal(fs.readFileSync(victimFile, 'utf8'), 'KEEP_INTACT');
     }
 
-    // 静态核验 Windows copyFileSync 回退分支前存在父目录与目标文件 lstatSync 符号链接守卫
     const fsAtomicSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'utils', 'fs-atomic.cjs'), 'utf8');
-    const copyIdx = fsAtomicSrc.indexOf('fs.copyFileSync(tmpPath, resolvedTarget)');
-    assert.ok(copyIdx > 0, '应保留 Windows copyFileSync 回退逻辑');
-    const beforeCopyWindow = fsAtomicSrc.slice(Math.max(0, copyIdx - 220), copyIdx);
-    assert.ok(
-      beforeCopyWindow.includes("assertNotSymlinkSync(dir, 'target directory')") &&
-        beforeCopyWindow.includes("assertNotSymlinkSync(resolvedTarget, 'target file')"),
-      'copyFileSync 回退前必须再次校验父目录与目标文件非符号链接'
-    );
+    const fsSafeSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'utils', 'fs-safe.cjs'), 'utf8');
+    assert.equal(/fs(?:\.promises)?\.copyFile(?:Sync)?\(/.test(fsAtomicSrc + fsSafeSrc), false,
+      'Atomic writers must never truncate the original through a copy fallback');
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

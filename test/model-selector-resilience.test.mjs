@@ -817,6 +817,11 @@ test('Scenario 5 (多触发器分屏 + 自定义模型 + 双 Observer 防互激 
   globalThis.requestAnimationFrame = orchPanelEnv.win.requestAnimationFrame.bind(orchPanelEnv.win);
   globalThis.cancelAnimationFrame = orchPanelEnv.win.cancelAnimationFrame.bind(orchPanelEnv.win);
   try {
+    orchItem.textContent = 'Gemini 4 Carbon';
+    mCtl.syncModelSelectorPanel({ isOrchestrator: false, brand: 'gemini', tier: 'high' });
+    assert.equal(orchPanel.querySelector('[data-testid="orchestrator-effort-bar"]'), null, 'Normal models must not allocate hidden crystal controls');
+    assert.equal(orchPanel.querySelector('canvas'), null);
+    orchItem.textContent = 'Orchestrator';
     mCtl.syncModelSelectorPanel({ isOrchestrator: true, brand: 'antigravity', tier: 'auto' });
     assert.equal(webglMountCalls, 0, 'First menu open must defer heavy WebGL2 shader compile to next rAF frame');
     mCtl.teardownCrystalMount();
@@ -839,6 +844,28 @@ test('Scenario 5 (多触发器分屏 + 自定义模型 + 双 Observer 防互激 
 
   ctl.destroy();
   assert.equal(env.html.hasAttribute('data-ces-slider-ready'), false);
+});
+
+test('closed model menu sync avoids repeated document-wide cleanup and still removes stale markers', () => {
+  const env = createSimEnv(), previousDoc = globalThis.document;
+  globalThis.document = env.doc;
+  let scans = 0;
+  const query = env.doc.querySelectorAll;
+  env.doc.querySelectorAll = selector => { scans++; return query(selector); };
+  const ctl = mgc.createModelGlyphCrystalController({ isDestroyed: () => false });
+  try {
+    for (let i = 0; i < 100; i++) ctl.syncModelSelectorPanel();
+    assert.equal(scans, 0, 'No open menu means no global decoration sweep');
+    const overlay = env.makeEl('div', { attrs: { 'data-ag-cs-model-overlay': '1' } });
+    env.body.appendChild(overlay);
+    env.html.setAttribute('data-ag-cs-model-menu', '1');
+    ctl.syncModelSelectorPanel();
+    assert.equal(overlay.hasAttribute('data-ag-cs-model-overlay'), false);
+    assert.equal(env.html.hasAttribute('data-ag-cs-model-menu'), false);
+    assert.equal(scans, 1);
+    ctl.syncModelSelectorPanel();
+    assert.equal(scans, 1, 'Stale marker recovery must settle after one sweep');
+  } finally { ctl.teardownCrystalMount(); globalThis.document = previousDoc; }
 });
 
 test('Scenario 6 (Pro 会员矩阵): 含 Argon/Flash/Claude/GPT-OSS 与只含 Argon 的 Orchestrator（无 Carbon），禁用态模型绝不误提交且 100% Fail-Open', () => {

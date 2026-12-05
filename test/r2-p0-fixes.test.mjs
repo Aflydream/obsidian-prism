@@ -105,8 +105,8 @@ test('P0 Bug A: v2.35.2 running trigger with /btw or next-turn aria-label is NOT
   }
 
   // 4) HOLD_MAX_DRIFT_PX 放宽至 12px，减少高 DPI 触控板/鼠标 420ms 长按抖动误取消
-  const pickerSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-picker.js'), 'utf8');
-  assert.ok(/\bHOLD_MAX_DRIFT_PX\s*=\s*12\b/.test(pickerSrc), 'HOLD_MAX_DRIFT_PX must be tuned to 12');
+  const gestureSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'periodic-picker', 'trigger-gesture.js'), 'utf8');
+  assert.ok(/\bDRIFT_SQ\s*=\s*144\b/.test(gestureSrc), 'Shared gesture must preserve the 12px squared drift threshold');
 });
 
 test('P0 Bug B (Filter & RPC): .gemini code/doc subtrees are allowed while all credential/config/db/transcript/conversation paths remain 100% blocked_sensitive', async () => {

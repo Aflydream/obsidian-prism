@@ -456,7 +456,7 @@ test('2) ui-runtime: typing reads <=4 tail chars with 0 full ed.textContent read
 
   const conv = env.makeEl('div', { attrs: { 'data-testid': 'conversation-view' } });
   const ib = env.makeEl('div', { attrs: { 'data-testid': 'agent-input-box' } });
-  const sibSlot = env.makeEl('div', { className: 'composer-sib-slot' });
+  const sibSlot = env.makeEl('div', { className: 'composer-sib-slot hidden-if-empty' });
   const card = env.makeEl('div', { className: 'surface-composer-card' });
   const ed = env.makeEl('div', { attrs: { contenteditable: 'true' } });
   const pNode = env.makeEl('p');
@@ -503,6 +503,11 @@ test('2) ui-runtime: typing reads <=4 tail chars with 0 full ed.textContent read
   fullTextReads = 0;
   checkVisCalls = 0;
   offsetHCalls = 0;
+
+  env.win.__agPrism.sync('composer');
+  env.flushRafs(16);
+  assert.equal(offsetHCalls, 0, 'An empty hidden-if-empty slot must not force composer layout on menu or sidebar updates');
+  assert.equal(checkVisCalls, 0, 'An empty slot needs no visibility or geometry measurement');
 
   // 2a) input 事件：带 ev.data 或 Selection 锚点，严禁读取 ed.textContent
   env.doc.activeElement = ed;

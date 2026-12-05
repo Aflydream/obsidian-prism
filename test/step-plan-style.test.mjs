@@ -779,10 +779,10 @@ test('PR #153 安全拆拣：两段切页 GPU 动效、双分屏滑入、发送�
       'Issue #264 防黑闪：切页入场关键帧 opacity 必须 >= 0.90，严禁 <= 0.5 黑屏淡入'
     );
     assert.ok(anims[0].kfs.every((k) => !String(k.transform || '').includes('scale(')), '巨型视口入场严禁使用 scale()');
-    assert.ok(anims[0].paused && !anims[0].played, '单 rAF 同步点到达前，入场动画必须处于 paused 状态');
+    assert.equal(anims[0].paused, false, '已有视口入场直接播放，不额外暂停一帧');
 
     flushRafFrame();
-    assert.equal(anims[0].played, true, '单 rAF 后必须立即 play() 入场动画');
+    assert.equal(anims[0].played, false, '后续 rAF 不得重复启动正在播放的动画');
 
     // 2a-2) P0 回归：React 复用同一视口切回原对话 cid-a，以及切回 .agy-home / 无 sidebarSnap 的 sw 必清理全部 forwards 句柄
     anims.length = 0;
@@ -797,12 +797,12 @@ test('PR #153 安全拆拣：两段切页 GPU 动效、双分屏滑入、发送�
     ctl.syncSidebarSelectionGlide(ctl.measureSidebarSelectionSnapshot());
     assert.equal(exitBackAnim.canceled, true, 'React 复用同一视口切回原对话后，退场 fill:forwards 必须被 cancel()');
     const entryBackAnim = anims[0];
-    assert.ok(entryBackAnim && entryBackAnim.paused && !entryBackAnim.played);
-    // 模拟在 rAF 触发前切回 .agy-home：不仅取消退场，也取消尚未播出的入场，且后续 rAF 绝不复活它
+    assert.ok(entryBackAnim && !entryBackAnim.paused);
+    // 入场期间切回主页，立即取消句柄，后续 rAF 不得复活它。
     ctl.syncHeroRouteChoreography({ inHome: true, formalConv: null, checkCaustics: false });
     assert.equal(entryBackAnim.canceled, true, '切回 .agy-home 必须立即 cancel() 残留 swap 句柄');
     flushRafFrame();
-    assert.equal(entryBackAnim.played, false, '已 cancel 的 deferred 句柄绝不能被滞后 rAF 复活 play()');
+    assert.equal(entryBackAnim.played, false, '已取消的句柄绝不能被滞后 rAF 复活');
     assert.equal(seat.getAttribute('data-ag-cs-swapping'), null, '切回 .agy-home 无残留 swapping 锁');
     assert.equal(vp.getAttribute('data-ag-cs-vp-live'), null, '切回 .agy-home 无残留 vp-live 锁');
 

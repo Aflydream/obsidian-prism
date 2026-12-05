@@ -1068,3 +1068,19 @@ test('GAP-2: workbench/app.js, README.en.md, CHANGELOG.md are managed in sync ma
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+
+test('staged files accept equivalent Map, array and object inputs', () => {
+  const dir = mkTmp('prism-staged-inputs-');
+  try {
+    const entries = [{ path: 'sample.js', data: 'new' }];
+    const manifest = buildInstallManifest({ entries });
+    const inputs = [new Map([['sample.js', 'new']]), entries, { 'sample.js': 'new' }];
+    for (let i = 0; i < inputs.length; i++) {
+      const targetDir = path.join(dir, String(i));
+      applyManifestAtomicUpgrade({ targetDir, stagedFiles: inputs[i], manifest });
+      assert.equal(fs.readFileSync(path.join(targetDir, 'sample.js'), 'utf8'), 'new');
+    }
+    assert.throws(() => applyManifestAtomicUpgrade({ targetDir: path.join(dir, 'invalid'), stagedFiles: [null], manifest }), /Invalid staged file entry/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

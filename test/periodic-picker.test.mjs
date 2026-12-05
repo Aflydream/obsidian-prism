@@ -17,7 +17,9 @@ const PERIODIC_MODULE_ORDER = [
   'pbr-grain-assets.js',
   'audio-fx.js',
   'model-catalog.js',
+  'host-model-context.js',
   'host-bridge.js',
+  'trigger-gesture.js',
   'orch-live-badge.js',
   'oled-cyber-screen.js',
   'keyboard-3d-gl.js',
@@ -1192,29 +1194,35 @@ test('420ms long-press opens picker and dismisses native menu, while <110ms shor
   env.advanceTime(60);
   assert.equal(env.document.querySelector('.ag-pp-hold-ring'), null);
   triggerBtn.dispatchEvent(env.createEventObj('pointerup', { button: 0, clientX: 120, clientY: 112 }));
-  assert.equal(nativeReplayedPointerDowns, 1, 'Short-click release must replay native pointerdown cleanly');
-  assert.equal(nativeReplayedClicks, 1, 'Short-click release must replay native click cleanly');
+  assert.equal(nativeReplayedPointerDowns, 0, 'Host setter must avoid synthetic pointer dispatch');
+  assert.equal(nativeReplayedClicks, 0, 'Host setter must avoid synthetic click dispatch');
+  assert.deepEqual(setIsOpenCalls, [false], 'An open native menu toggles immediately on release');
 
   const trailingPhysicalClick = env.createEventObj('click', { button: 0, clientX: 120, clientY: 112 });
   const shortAllowed = triggerBtn.dispatchEvent(trailingPhysicalClick);
   assert.equal(shortAllowed, false, 'Trailing physical click after replay must be swallowed to prevent double-toggle');
   assert.equal(trailingPhysicalClick.defaultPrevented, true);
-  assert.equal(nativeReplayedClicks, 1, 'Host must still receive exactly 1 click for the short tap');
+  assert.equal(nativeReplayedClicks, 0, 'Trailing event must not double-toggle');
   assert.equal(inst.isOpen(), false);
-  assert.equal(setIsOpenCalls.length, 0);
+  setIsOpenCalls.length = 0;
 
-  // 2) Long press (110ms ring -> 420ms open + setIsOpen(false) + suppress trailing click)
+  // 2) Long press (320ms ring -> 420ms open + setIsOpen(false) + suppress trailing click)
   triggerBtn.dispatchEvent(env.createEventObj('pointerdown', { button: 0, clientX: 120, clientY: 112 }));
-  env.advanceTime(130);
-  assert.ok(env.document.querySelector('.ag-pp-hold-ring'), 'Hold ring must mount after 110ms');
+  env.advanceTime(300);
+  assert.equal(env.document.querySelector('.ag-pp-hold-ring'), null);
+  env.advanceTime(20);
+  assert.ok(env.document.querySelector('.ag-pp-hold-ring'), 'Hold ring must mount at 320ms');
+  assert.equal(env.document.querySelector('.ag-pp-hold-ring').parentNode, triggerBtn, 'Hold ring must move and scale with its capsule');
   assert.equal(inst.isOpen(), false);
 
-  env.advanceTime(300); // total 430ms >= 420ms
-  assert.equal(env.document.querySelector('.ag-pp-hold-ring'), null, 'Hold ring must clean up on open');
+  env.advanceTime(100); // total 420ms
+  assert.ok(env.document.querySelector('.ag-pp-hold-ring'), 'Completed ring must remain briefly during the handoff');
   assert.equal(inst.isOpen(), true);
   assert.ok(env.document.getElementById('ag-prism-periodic-picker-root'));
   assert.deepEqual(setIsOpenCalls, [false]);
-  assert.equal(nativeEscCount, 1);
+  assert.equal(nativeEscCount, 0, 'A working host setter must not dispatch redundant Escape');
+  env.advanceTime(145);
+  assert.equal(env.document.querySelector('.ag-pp-hold-ring'), null, 'Completed feedback must clean up after fading');
 
   const postHoldClick = env.createEventObj('click', { button: 0, clientX: 120, clientY: 112 });
   const postHoldAllowed = triggerBtn.dispatchEvent(postHoldClick);
@@ -6357,13 +6365,13 @@ test('V14.1 Cold-Start Zero Decode, 120ms Pre-Warm, Immediate Close Eviction, Ze
 
   // 3) 120ms Hold Pre-Warm + Contextmenu / Blur Cancellation Guard
   env.document.dispatchEvent(env.createEventObj('pointerdown', { button: 0, clientX: 150, clientY: 652 }, triggerBtn1));
-  env.advanceTime(115);
-  assert.equal(env.document.querySelectorAll('.ag-pp-hold-ring').length, 1, 'Hold ring appears at 110ms');
-  assert.equal(inst.getStatus().cachedWallpapers, 0, 'Pre-warm not yet fired at 115ms');
-  env.advanceTime(10); // 125ms >= 120ms
-  assert.equal(inst.getStatus().grainDecoded, true, '120ms hold must silently pre-warm PBR grain textures');
-  assert.equal(inst.getStatus().cachedWallpapers, 1, '120ms hold must pre-warm ONLY the active model single wallpaper (not all 18)');
-  assert.equal(glCreatedCount, 0, '120ms pre-warm must still keep 0 WebGL contexts until 420ms open');
+  env.advanceTime(300);
+  assert.equal(env.document.querySelectorAll('.ag-pp-hold-ring').length, 0, 'A 300ms tap has no hold ring');
+  assert.equal(inst.getStatus().cachedWallpapers, 0, 'A 300ms tap must not decode textures');
+  env.advanceTime(20); // feedback and prewarm begin at 320ms
+  assert.equal(inst.getStatus().grainDecoded, true, '320ms hold must silently pre-warm PBR grain textures');
+  assert.equal(inst.getStatus().cachedWallpapers, 1, '320ms hold must pre-warm ONLY the active model single wallpaper (not all 18)');
+  assert.equal(glCreatedCount, 0, '320ms pre-warm must still keep 0 WebGL contexts until 420ms open');
 
   // Cancel mid-hold via contextmenu -> ring & timers must vanish immediately
   env.document.dispatchEvent(env.createEventObj('contextmenu', { button: 2, clientX: 150, clientY: 652 }, triggerBtn1));
@@ -6611,9 +6619,9 @@ test('V14.1 Deep Bug Regression Suite: Animated Drawer Close Immediate Eviction,
 
   // 2) Cancelled hold between 120ms and 420ms leaves 0 timers and keeps warm cache until hidden/destroy
   env.document.dispatchEvent(env.createEventObj('pointerdown', { button: 0, clientX: 80, clientY: 600 }, btn));
-  env.advanceTime(160);
-  assert.equal(inst.getStatus().cachedWallpapers, 1, '160ms hold pre-warmed active wallpaper');
-  assert.equal(inst.getStatus().grainDecoded, true, '160ms hold pre-warmed PBR grain');
+  env.advanceTime(320);
+  assert.equal(inst.getStatus().cachedWallpapers, 1, '320ms hold pre-warmed active wallpaper');
+  assert.equal(inst.getStatus().grainDecoded, true, '320ms hold pre-warmed PBR grain');
   env.document.dispatchEvent(env.createEventObj('pointerup', { button: 0, clientX: 80, clientY: 600 }, btn));
   assert.equal(inst.isOpen(), false);
   assert.equal(env.getCounts().activeTimers, 0, 'Cancelled hold must leave 0 timers');
@@ -6676,6 +6684,7 @@ test('v1.0.8-beta (a) Open-state session switch 80ms debounce sync: ripple + 1.2
   loadPeriodicModuleInSandbox(env, 'pbr-grain-assets.js');
   loadPeriodicModuleInSandbox(env, 'audio-fx.js');
   loadPeriodicModuleInSandbox(env, 'model-catalog.js');
+  loadPeriodicModuleInSandbox(env, 'host-model-context.js');
   loadPeriodicModuleInSandbox(env, 'host-bridge.js');
   loadPeriodicModuleInSandbox(env, 'oled-cyber-screen.js');
   const origCreateOled = env.sandbox.__agPrismOledScreen.createOledScreenPainter;
@@ -6844,12 +6853,10 @@ test('v1.0.8-beta (b) Long-press precision tooltip suppression (data-ag-pp-holdi
   triggerBtn.dispatchEvent(pdEv);
   assert.equal(pdEv.defaultPrevented, true, '0ms pointerdown must be intercepted so native dropdown never pops during hold');
   assert.equal(pdEv.propagationStopped, true);
-  assert.equal(env.html.getAttribute('data-ag-pp-holding'), '1', 'pointerdown must immediately set data-ag-pp-holding="1" before 110ms ring');
-  assert.equal(nativeTooltip.getAttribute('data-ag-pp-suppressed-tt'), '1');
-  assert.equal(nativeTooltip.style.getPropertyValue('visibility'), 'hidden');
-  assert.equal(nativeTooltip.style.getPropertyValue('opacity'), '0');
-  assert.equal(pointerLeaveCount, 1);
-  assert.notEqual(env.document.activeElement, triggerBtn, 'Trigger must be blurred to dismiss focus tooltip');
+  assert.equal(env.html.hasAttribute('data-ag-pp-holding'), false, 'Tap path must not mutate tooltip suppression');
+  assert.equal(nativeTooltip.hasAttribute('data-ag-pp-suppressed-tt'), false);
+  assert.equal(pointerLeaveCount, 0);
+  assert.equal(env.document.activeElement, triggerBtn, 'Tap must not blur the trigger');
 
   env.advanceTime(60);
   triggerBtn.dispatchEvent(env.createEventObj('pointerup', { button: 0, clientX: 120, clientY: 112 }));
@@ -6864,6 +6871,7 @@ test('v1.0.8-beta (b) Long-press precision tooltip suppression (data-ag-pp-holdi
 
   // 2) Cancel mid-hold via pointercancel / window blur -> cleanly removes data-ag-pp-holding
   triggerBtn.dispatchEvent(env.createEventObj('pointerdown', { button: 0, clientX: 120, clientY: 112 }));
+  env.advanceTime(320);
   assert.equal(env.html.getAttribute('data-ag-pp-holding'), '1');
   env.window.dispatchEvent(env.createEventObj('blur'));
   assert.equal(env.html.hasAttribute('data-ag-pp-holding'), false, 'window blur must clear data-ag-pp-holding');
@@ -6976,6 +6984,7 @@ test('v1.0.8-beta (e) pointermove single-frame rAF coalescing + 0 getBoundingCli
   loadPeriodicModuleInSandbox(env, 'pbr-grain-assets.js');
   loadPeriodicModuleInSandbox(env, 'audio-fx.js');
   loadPeriodicModuleInSandbox(env, 'model-catalog.js');
+  loadPeriodicModuleInSandbox(env, 'host-model-context.js');
   loadPeriodicModuleInSandbox(env, 'host-bridge.js');
   loadPeriodicModuleInSandbox(env, 'oled-cyber-screen.js');
   loadPeriodicModuleInSandbox(env, 'keyboard-3d-gl.js');
@@ -7633,6 +7642,7 @@ test('v1.0.8-beta live-fix (2) Long-press blocks native popup, re-long-press clo
   loadPeriodicModuleInSandbox(env, 'pbr-grain-assets.js');
   loadPeriodicModuleInSandbox(env, 'audio-fx.js');
   loadPeriodicModuleInSandbox(env, 'model-catalog.js');
+  loadPeriodicModuleInSandbox(env, 'host-model-context.js');
   loadPeriodicModuleInSandbox(env, 'host-bridge.js');
   loadPeriodicModuleInSandbox(env, 'oled-cyber-screen.js');
   loadPeriodicModuleInSandbox(env, 'keyboard-3d-gl.js');
@@ -7734,6 +7744,7 @@ test('v1.0.8-beta perf-dom-bg: 3D hit-layer pointer isolation, event bubble fire
   loadPeriodicModuleInSandbox(env, 'pbr-grain-assets.js');
   loadPeriodicModuleInSandbox(env, 'audio-fx.js');
   loadPeriodicModuleInSandbox(env, 'model-catalog.js');
+  loadPeriodicModuleInSandbox(env, 'host-model-context.js');
   loadPeriodicModuleInSandbox(env, 'host-bridge.js');
   loadPeriodicModuleInSandbox(env, 'oled-cyber-screen.js');
   loadPeriodicModuleInSandbox(env, 'keyboard-3d-gl.js');

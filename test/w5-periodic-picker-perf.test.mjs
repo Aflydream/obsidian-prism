@@ -524,7 +524,7 @@ function createBatchBPickerEnv() {
     setTimeout: win.setTimeout.bind(win), clearTimeout: win.clearTimeout.bind(win),
     requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
   });
-  for (const rel of ['pbr-grain-assets.js', 'oled-cyber-screen.js', 'keyboard-3d-gl.js', 'model-catalog.js', 'host-bridge.js', 'bento-ui.js', 'audio-fx.js', 'periodic-picker.js']) {
+  for (const rel of ['pbr-grain-assets.js', 'oled-cyber-screen.js', 'keyboard-3d-gl.js', 'model-catalog.js', 'host-model-context.js', 'host-bridge.js', 'trigger-gesture.js', 'bento-ui.js', 'audio-fx.js', 'periodic-picker.js']) {
     const fp = path.join(PP_DIR, rel);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx, { filename: fp });
   }

@@ -60,10 +60,10 @@
 
     /* Interaction & Layout Constants */
 
-    var HOLD_RING_DELAY_MS = 110, HOLD_PREWARM_DELAY_MS = 120, HOLD_OPEN_DELAY_MS = 420, HOLD_MAX_DRIFT_PX = 12;
+    var HOLD_OPEN_DELAY_MS = 420;
     var SESSION_SYNC_DEBOUNCE_MS = 80, SESSION_SYNC_CLICK_FOLLOWUP_MS = 200, SESSION_SYNC_ROUTE_FOLLOWUP_MS = 220;
     var OPEN_LOCK_GUARD_INTERVAL_MS = 280, SESSION_BADGE_DURATION_MS = 1200, SHORT_VIEWPORT_HEIGHT_PX = 560;
-    var SUPPRESS_CLICK_WINDOW_MS = 800, BLIND_HOVER_DWELL_MS = 150, CONFIRM_SLAM_DELAY_MS = 115;
+    var BLIND_HOVER_DWELL_MS = 150, CONFIRM_SLAM_DELAY_MS = 115;
     var ORBIT_DRAG_THRESHOLD_PX = 6, SLIDER_SCRUB_THRESHOLD_PX = 3, ORBIT_PITCH_RAD_PER_PX = 0.0046, ORBIT_YAW_RAD_PER_PX = 0.0046;
     var ORBIT_FLING_WINDOW_MS = 50, ORBIT_MAX_VEL_RAD = 6.2, ORBIT_FALLBACK_FLING_SCALE = 0.88, POST_DRAG_SUPPRESS_MS = 360;
     var DOCK_WIDE_BREAKPOINT_PX = 1180, DOCK_MEDIUM_BREAKPOINT_PX = 960, DOCK_OPEN_TRANSITION_MS = 300, DOCK_CLOSE_TRANSITION_MS = 260;
@@ -428,14 +428,13 @@
       function syncPrismHostUi() {
         try {
           if (root && root.__agPrism && typeof root.__agPrism.sync === 'function') {
-            root.__agPrism.sync();
+            root.__agPrism.sync('composer');
           }
         } catch (e) {}
       }
 
       /* ── Controller Runtime State ──────────────────────────────────────── */
 
-      var holdState = null, ringOn = false, isReplayingNativeTrigger = false, pendingLongPressReleaseBtn = null, suppressUntilMs = 0, suppressTargetBtn = null, suppressTrailingUntilMs = 0, suppressTrailingBtn = null, suppressTimer = 0;
       var overlayEl = null, deskmatEl = null, dockTopRimEl = null, dockGripEl = null, spatialDockEl = null, bentoRefs = null, stageEl = null, floorShadowEl = null, canvasEl = null, hitLayerEl = null, hudPillEl = null, swatchesWrapEl = null, activeRenderer = null, standbyRenderer = null, standbyDisposeTimer = 0, dockResizeObserver = null, cachedShell = null, cachedHostTelemetry = null, activeHudElementsKey = '';
       var cachedOverlayWidth = 1280, cachedComposerHeight = 0;
       var cachedDockBounds = { left: 60, top: 220, width: 1280, height: 340 };
@@ -1097,180 +1096,23 @@
         } catch (e) {}
       }
 
-      function cancelHold(willOpenImmediately) {
-        var p = holdState, chk = ringOn || Boolean(p && p.ring);
-        if (p) {
-          if (p.ringTimer) clearTimer(p.ringTimer);
-          if (p.prewarmTimer) clearTimer(p.prewarmTimer);
-          if (p.openTimer) clearTimer(p.openTimer);
-          if (p.ring && typeof p.ring.remove === 'function') p.ring.remove();
-          else {
-            if (p.ring && p.ring.raf && cancelRaf) cancelRaf(p.ring.raf);
-            if (p.ring && p.ring.el) safeRemove(p.ring.el);
-          }
-          holdState = null;
-        }
-        ringOn = false;
-        if (chk && doc && typeof doc.querySelectorAll === 'function') {
-          try {
-            var rs = doc.querySelectorAll('.ag-pp-hold-ring');
-            for (var i = 0; i < rs.length; i += 1) safeRemove(rs[i]);
-          } catch (e) {}
-        }
-        if (p) {
-          if (typeof hostBridge.setHoldTooltipSuppression === 'function') {
-            hostBridge.setHoldTooltipSuppression(doc, false, p.btn);
-          }
-          if (!willOpenImmediately && !overlayEl && typeof hostBridge.suppressNativeTooltip === 'function') {
-            hostBridge.suppressNativeTooltip(doc, p.btn, false);
-          }
-        }
-      }
-
-      function armSuppressNextClick(targetBtn) {
-        suppressUntilMs = Date.now() + SUPPRESS_CLICK_WINDOW_MS;
-        suppressTargetBtn = targetBtn || null;
-        if (suppressTimer) {
-          clearTimer(suppressTimer);
-          suppressTimer = 0;
-        }
-      }
-
-      function armSuppressTrailingNativeRelease(targetBtn) {
-        suppressTrailingBtn = targetBtn || null;
-        suppressTrailingUntilMs = Date.now() + 260;
-      }
-
+      var gestureModule = resolveSiblingModule(root, ['__agPeriodicTriggerGesture'], './trigger-gesture.js');
+      var triggerGesture = gestureModule.createTriggerGesture({
+        root: root, doc: doc, bridge: hostBridge,
+        isEnabled: function () { return !isDestroyed && currentMode !== 'off'; },
+        isOpen: function () { return Boolean(overlayEl && !isDrawerClosing); },
+        getPickerRoot: function () { return overlayEl; },
+        isLocked: isHostModelTriggerLocked,
+        open: function (button) { hostBridge.dismissNativeHostMenu(hostBridge.readHostModelContext(button, root, doc), doc); open(button); },
+        closeForHold: collapseDrawerAndClose,
+        closeForTap: function () { close({ silent: true }); },
+        beforePress: function () { clearStaleBlurIfActive(); if (isHostPaused) syncHostPauseState(); },
+        createRing: function (button, duration) { return bentoUi.spawnHoldRing(doc, root, button, reqRaf, duration, 0); },
+        prewarm: prewarmActiveModelAssets,
+      });
+      function cancelHold() { triggerGesture.cancel(); }
       function isTargetWithinNode(node, target) {
-        if (!node || !target) return false;
-        if (node === target) return true;
-        if (typeof node.contains === 'function') {
-          try { return Boolean(node.contains(target)); } catch (e) {}
-        }
-        return false;
-      }
-
-      function isNativeHostMenuOpen(docRef, triggerBtn) {
-        try {
-          if (triggerBtn && typeof triggerBtn.getAttribute === 'function') {
-            if (triggerBtn.getAttribute('aria-expanded') === 'true') return true;
-            if (triggerBtn.getAttribute('data-state') === 'open') return true;
-            var popOpen = triggerBtn.getAttribute('data-popup-open');
-            if (popOpen !== null && popOpen !== 'false') return true;
-          }
-          if (docRef && typeof docRef.querySelectorAll === 'function') {
-            var menus = docRef.querySelectorAll(
-              '[data-testid="model-selector-panel"], [role="menu"], [data-radix-popper-content-wrapper], [data-radix-menu-content]'
-            );
-            for (var i = 0; i < menus.length; i += 1) {
-              var m = menus[i];
-              if (!m) continue;
-              if (overlayEl && isTargetWithinNode(overlayEl, m)) continue;
-              if (typeof m.getAttribute === 'function') {
-                if (m.getAttribute('data-state') === 'closed') continue;
-                if (m.getAttribute('aria-hidden') === 'true') continue;
-                if (m.hasAttribute && m.hasAttribute('hidden')) continue;
-              }
-              if (typeof m.getBoundingClientRect === 'function') {
-                var mr = m.getBoundingClientRect();
-                var hasText = Boolean(m.textContent && String(m.textContent).trim());
-                if (mr && mr.width === 0 && mr.height === 0 && !hasText) continue;
-              }
-              return true;
-            }
-          }
-        } catch (e) {}
-        return false;
-      }
-
-      function createSyntheticTriggerEvent(kind, type, init) {
-        var win = (doc && doc.defaultView) || root || null;
-        var Ctor = null;
-        if (kind === 'pointer') {
-          Ctor = win && typeof win.PointerEvent === 'function' ? win.PointerEvent : null;
-        }
-        if (!Ctor) {
-          Ctor = win && typeof win.MouseEvent === 'function' ? win.MouseEvent : null;
-        }
-        if (Ctor) {
-          try {
-            return new Ctor(type, init);
-          } catch (e) {}
-        }
-        var evObj = Object.assign(
-          {
-            type: type,
-            bubbles: true,
-            cancelable: true,
-            defaultPrevented: false,
-            propagationStopped: false,
-            immediatePropagationStopped: false,
-            preventDefault: function () { this.defaultPrevented = true; },
-            stopPropagation: function () { this.propagationStopped = true; },
-            stopImmediatePropagation: function () {
-              this.immediatePropagationStopped = true;
-              this.propagationStopped = true;
-            },
-          },
-          init
-        );
-        return evObj;
-      }
-
-      function replayNativeTriggerClick(triggerBtn, meta) {
-        if (!triggerBtn || typeof triggerBtn.dispatchEvent !== 'function' || isDestroyed) return false;
-        if (isHostModelTriggerLocked(triggerBtn)) return false;
-        var m = meta || {};
-        var cx = Number(m.clientX) || 0;
-        var cy = Number(m.clientY) || 0;
-        var pid = m.pointerId !== undefined ? m.pointerId : 1;
-        var ptype = typeof m.pointerType === 'string' && m.pointerType ? m.pointerType : 'mouse';
-
-        /* Temporarily clear suppression windows so replayed native events always pass cleanly */
-        suppressUntilMs = 0;
-        suppressTargetBtn = null;
-        suppressTrailingUntilMs = 0;
-        suppressTrailingBtn = null;
-        if (suppressTimer) {
-          clearTimer(suppressTimer);
-          suppressTimer = 0;
-        }
-
-        var dispatched = false;
-        isReplayingNativeTrigger = true;
-        try {
-          var seq = [
-            ['pointer', 'pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: pid, pointerType: ptype, clientX: cx, clientY: cy, isPrimary: true }],
-            ['mouse', 'mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: cx, clientY: cy }],
-            ['pointer', 'pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, pointerId: pid, pointerType: ptype, clientX: cx, clientY: cy, isPrimary: true }],
-            ['mouse', 'mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: cx, clientY: cy }],
-            ['mouse', 'click', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: cx, clientY: cy }],
-          ];
-          for (var i = 0; i < seq.length; i += 1) {
-            var evSynth = createSyntheticTriggerEvent(seq[i][0], seq[i][1], seq[i][2]);
-            try {
-              triggerBtn.dispatchEvent(evSynth);
-              dispatched = true;
-            } catch (eDisp) {}
-          }
-        } finally {
-          isReplayingNativeTrigger = false;
-        }
-
-        /* Swallow the physical browser's trailing mouseup/click on triggerBtn so Radix menu does not immediately close */
-        armSuppressTrailingNativeRelease(triggerBtn);
-
-        if (!m.wasNativeMenuOpen && typeof Promise === 'function') {
-          Promise.resolve().then(function () {
-            if (isDestroyed || overlayEl || !isNodeConnectedToDoc(doc, triggerBtn)) return;
-            if (isNativeHostMenuOpen(doc, triggerBtn)) return;
-            var ctxFallback = hostBridge.readHostModelContext(triggerBtn, root, doc);
-            if (ctxFallback && typeof ctxFallback.setIsOpen === 'function') {
-              try { ctxFallback.setIsOpen(true); } catch (eOpen) {}
-            }
-          });
-        }
-        return dispatched;
+        return !!(node && target && (node === target || typeof node.contains === 'function' && node.contains(target)));
       }
 
       /* ── Aux 2x3 Pagination Helpers ────────────────────────────────────── */
@@ -5577,264 +5419,22 @@
       /* ── Global Document & Window Handlers ─────────────────────────────── */
 
       function onDocPointerDown(ev) {
-        if (isDestroyed || currentMode === 'off' || !ev || isReplayingNativeTrigger) return;
-        if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
-
-        if (overlayEl && isTargetWithinNode(overlayEl, ev.target)) return;
-
-        var triggerBtn = hostBridge.matchModelTriggerButton(ev.target, root, doc);
-        if (!triggerBtn) return;
-
-        if (isHostModelTriggerLocked(triggerBtn)) {
-          pendingLongPressReleaseBtn = null;
-          cancelHold(false);
-          if (overlayEl && !isDrawerClosing) {
-            collapseDrawerAndClose();
-          }
-          return;
-        }
-
-        /* User is actively pressing trigger inside this window -> clear any stale blur flag */
-        clearStaleBlurIfActive();
-        if (isHostPaused) syncHostPauseState();
-
-        /* 0ms capture interception: prevent Radix/Base UI from opening native dropdown on pointerdown */
-        if (typeof ev.preventDefault === 'function') ev.preventDefault();
-        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-        if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-
-        pendingLongPressReleaseBtn = null;
-        suppressTrailingUntilMs = 0;
-        suppressTrailingBtn = null;
-        cancelHold(false);
-
-        if (typeof hostBridge.setHoldTooltipSuppression === 'function') {
-          hostBridge.setHoldTooltipSuppression(doc, true, triggerBtn);
-        }
-        if (typeof hostBridge.suppressNativeTooltip === 'function') {
-          hostBridge.suppressNativeTooltip(doc, triggerBtn, true);
-        }
-
-        var wasOpenAtDown = Boolean(overlayEl && !isDrawerClosing);
-        var wasNativeOpenAtDown = isNativeHostMenuOpen(doc, triggerBtn);
-        var startX = Number(ev.clientX) || 0;
-        var startY = Number(ev.clientY) || 0;
-        var state = {
-          btn: triggerBtn,
-          wasOpen: wasOpenAtDown,
-          wasNativeMenuOpen: wasNativeOpenAtDown,
-          pointerId: ev.pointerId !== undefined ? ev.pointerId : 1,
-          pointerType: typeof ev.pointerType === 'string' && ev.pointerType ? ev.pointerType : 'mouse',
-          startX: startX,
-          startY: startY,
-          lastX: startX,
-          lastY: startY,
-          drifted: false,
-          triggeredLongPress: false,
-          ring: null,
-          ringTimer: 0,
-          prewarmTimer: 0,
-          openTimer: 0,
-          didPrewarm: false,
-        };
-        holdState = state;
-
-        state.ringTimer = setTimer(function () {
-          var lockedNow = isHostModelTriggerLocked(triggerBtn);
-          if (holdState !== state || isDestroyed || !isNodeConnectedToDoc(doc, triggerBtn) || lockedNow) {
-            cancelHold(false);
-            if (lockedNow && overlayEl && !isDrawerClosing) collapseDrawerAndClose();
-            return;
-          }
-          state.ringTimer = 0;
-          state.ring = bentoUi.spawnHoldRing(doc, root, triggerBtn, reqRaf, HOLD_OPEN_DELAY_MS, HOLD_RING_DELAY_MS);
-          if (state.ring) ringOn = true;
-          if (state.ring && state.ring.el) markPeriodicOwnedRoot(state.ring.el);
-        }, HOLD_RING_DELAY_MS);
-
-        if (!wasOpenAtDown) {
-          state.prewarmTimer = setTimer(function () {
-            var lockedNow = isHostModelTriggerLocked(triggerBtn);
-            if (holdState !== state || isDestroyed || !isNodeConnectedToDoc(doc, triggerBtn) || lockedNow) {
-              if (lockedNow) {
-                cancelHold(false);
-                if (overlayEl && !isDrawerClosing) collapseDrawerAndClose();
-              }
-              return;
-            }
-            state.prewarmTimer = 0;
-            state.didPrewarm = true;
-            prewarmActiveModelAssets(triggerBtn);
-          }, HOLD_PREWARM_DELAY_MS);
-        }
-
-        state.openTimer = setTimer(function () {
-          var lockedNow = isHostModelTriggerLocked(triggerBtn);
-          if (holdState !== state || isDestroyed || !isNodeConnectedToDoc(doc, triggerBtn) || lockedNow) {
-            cancelHold(false);
-            if (lockedNow && overlayEl && !isDrawerClosing) collapseDrawerAndClose();
-            return;
-          }
-          state.triggeredLongPress = true;
-          pendingLongPressReleaseBtn = triggerBtn;
-          cancelHold(true);
-          armSuppressNextClick(triggerBtn);
-          if (state.wasOpen) {
-            collapseDrawerAndClose();
-          } else {
-            var ctx = hostBridge.readHostModelContext(triggerBtn, root, doc);
-            hostBridge.dismissNativeHostMenu(ctx, doc);
-            open(triggerBtn);
-          }
-        }, HOLD_OPEN_DELAY_MS);
+        if (!triggerGesture.accepts(ev) || overlayEl && isTargetWithinNode(overlayEl, ev.target)) return;
+        var button = hostBridge.matchModelTriggerButton(ev.target, root, doc);
+        if (button) triggerGesture.onDown(ev, button);
+        else triggerGesture.cancel();
       }
-
-      function onDocMouseDown(ev) {
-        if (isDestroyed || currentMode === 'off' || !ev || isReplayingNativeTrigger) return;
-        if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
-        if (overlayEl && isTargetWithinNode(overlayEl, ev.target)) return;
-
-        var matchedTrigger = hostBridge.matchModelTriggerButton(ev.target, root, doc);
-        var lockProbeBtn = matchedTrigger || (holdState && isTargetWithinNode(holdState.btn, ev.target) ? holdState.btn : null);
-        if (lockProbeBtn && isHostModelTriggerLocked(lockProbeBtn)) {
-          cancelHold(false);
-          if (overlayEl && !isDrawerClosing) {
-            collapseDrawerAndClose();
-          }
-          return;
-        }
-
-        var shouldBlock = false;
-        if (holdState && isTargetWithinNode(holdState.btn, ev.target)) {
-          shouldBlock = true;
-        } else if (
-          suppressUntilMs &&
-          Date.now() <= suppressUntilMs &&
-          (!suppressTargetBtn || isTargetWithinNode(suppressTargetBtn, ev.target))
-        ) {
-          shouldBlock = true;
-        } else if (matchedTrigger) {
-          shouldBlock = true;
-        }
-
-        if (shouldBlock) {
-          if (typeof ev.preventDefault === 'function') ev.preventDefault();
-          if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-        }
-      }
-
       function onDocPointerMove(ev) {
-        if (!holdState && (!overlayEl || isConfirmClosing || isDrawerClosing || isHostPaused)) return;
         if (!ev || isDestroyed) return;
-        if (holdState) {
-          if (!isNodeConnectedToDoc(doc, holdState.btn) || isHostModelTriggerLocked(holdState.btn)) {
-            var lockedInMove = isHostModelTriggerLocked(holdState.btn);
-            cancelHold(false);
-            if (lockedInMove && overlayEl && !isDrawerClosing) collapseDrawerAndClose();
-          } else {
-            var mx = Number(ev.clientX) || 0;
-            var my = Number(ev.clientY) || 0;
-            holdState.lastX = mx;
-            holdState.lastY = my;
-            var dx = mx - holdState.startX;
-            var dy = my - holdState.startY;
-            if (!holdState.drifted && dx * dx + dy * dy >= HOLD_MAX_DRIFT_PX * HOLD_MAX_DRIFT_PX) {
-              /* Cancel long-press timers/ring immediately, but keep holdState until pointerup so quick clicks inside triggerBtn still replay cleanly */
-              holdState.drifted = true;
-              if (holdState.ringTimer) { clearTimer(holdState.ringTimer); holdState.ringTimer = 0; }
-              if (holdState.prewarmTimer) { clearTimer(holdState.prewarmTimer); holdState.prewarmTimer = 0; }
-              if (holdState.openTimer) { clearTimer(holdState.openTimer); holdState.openTimer = 0; }
-              if (holdState.ring) {
-                try { holdState.ring.remove(); } catch (eRing) {}
-                holdState.ring = null;
-              }
-              if (typeof hostBridge.setHoldTooltipSuppression === 'function') {
-                hostBridge.setHoldTooltipSuppression(doc, false, holdState.btn);
-              }
-              if (typeof hostBridge.suppressNativeTooltip === 'function') {
-                hostBridge.suppressNativeTooltip(doc, holdState.btn, false);
-              }
-            }
-          }
-        }
-        if (overlayEl && !isDestroyed && !isConfirmClosing && !isDrawerClosing && !isHostPaused) {
-          var insideDock = Boolean(ev.target && typeof overlayEl.contains === 'function' && overlayEl.contains(ev.target));
-          if (!insideDock) {
-            queueCoalescedPointerMove(Number(ev.clientX) || 0, Number(ev.clientY) || 0, ev.target, false);
-          }
+        triggerGesture.onMove(ev);
+        if (overlayEl && !isConfirmClosing && !isDrawerClosing && !isHostPaused && !isTargetWithinNode(overlayEl, ev.target)) {
+          queueCoalescedPointerMove(Number(ev.clientX) || 0, Number(ev.clientY) || 0, ev.target, false);
         }
       }
-
-      function onDocPointerUp(ev) {
-        if (isDestroyed || currentMode === 'off' || !ev || isReplayingNativeTrigger) return;
-        if (pendingLongPressReleaseBtn) {
-          var lpBtn = pendingLongPressReleaseBtn;
-          pendingLongPressReleaseBtn = null;
-          armSuppressNextClick(lpBtn);
-          if (!overlayEl || !isTargetWithinNode(overlayEl, ev.target)) {
-            if (typeof ev.preventDefault === 'function') ev.preventDefault();
-            if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-          }
-          return;
-        }
-        if (!holdState) return;
-
-        var st = holdState;
-        var btn = st.btn;
-        if (isHostModelTriggerLocked(btn)) {
-          cancelHold(false);
-          armSuppressTrailingNativeRelease(btn);
-          if (overlayEl && !isDrawerClosing) {
-            collapseDrawerAndClose();
-          }
-          return;
-        }
-        var upX = ev.clientX !== undefined ? Number(ev.clientX) || st.startX : st.lastX;
-        var upY = ev.clientY !== undefined ? Number(ev.clientY) || st.startY : st.lastY;
-        var dx = upX - st.startX;
-        var dy = upY - st.startY;
-        var driftedNow = st.drifted || dx * dx + dy * dy >= HOLD_MAX_DRIFT_PX * HOLD_MAX_DRIFT_PX;
-
-        if (typeof ev.preventDefault === 'function') ev.preventDefault();
-        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-        if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-
-        cancelHold(false);
-
-        var releasedInsideBtn = isTargetWithinNode(btn, ev.target);
-        if ((!driftedNow || releasedInsideBtn) && !st.triggeredLongPress && isNodeConnectedToDoc(doc, btn)) {
-          if (overlayEl) {
-            close({ silent: true });
-          }
-          replayNativeTriggerClick(btn, {
-            clientX: upX,
-            clientY: upY,
-            pointerId: ev.pointerId !== undefined ? ev.pointerId : st.pointerId,
-            pointerType: typeof ev.pointerType === 'string' && ev.pointerType ? ev.pointerType : st.pointerType,
-            wasNativeMenuOpen: st.wasNativeMenuOpen,
-          });
-        } else {
-          armSuppressTrailingNativeRelease(btn);
-        }
-      }
-
-      function onDocPointerCancel() {
-        pendingLongPressReleaseBtn = null;
-        if (holdState) {
-          var cancelBtn = holdState.btn;
-          cancelHold(false);
-          armSuppressTrailingNativeRelease(cancelBtn);
-        }
-      }
+      function onDocPointerCancel(ev) { triggerGesture.cancel(ev); }
 
       function onDocScroll() {
-        if (holdState) {
-          var scrollBtn = holdState.btn;
-          cancelHold(false);
-          armSuppressTrailingNativeRelease(scrollBtn);
-        }
+        triggerGesture.cancel();
         if (overlayEl && !isDestroyed && !isConfirmClosing && !isDrawerClosing && !isOrbitDragging) {
           var nowScrollMs = readClockMs();
           if (nowScrollMs - lastBoundsSyncMs > 120) {
@@ -5846,7 +5446,7 @@
 
       function onDocVisibilityChange() {
         if (isDocHiddenNow()) {
-          pendingLongPressReleaseBtn = null; if (holdState) cancelHold(false); clearDragAndPointerOnBlur();
+          triggerGesture.cancel(); clearDragAndPointerOnBlur();
           var hasWarm = Boolean(standbyRenderer && !overlayEl);
           releaseAllHeavyCaches(hasWarm);
           if (hasWarm) scheduleStandbyReclaim(STANDBY_HIDDEN_MS);
@@ -5858,51 +5458,12 @@
       }
 
       function onDocSuppressClick(ev) {
-        if (isReplayingNativeTrigger) return;
-
-        if (suppressTrailingUntilMs) {
-          if (Date.now() > suppressTrailingUntilMs) {
-            suppressTrailingUntilMs = 0;
-            suppressTrailingBtn = null;
-          } else if (ev && isTargetWithinNode(suppressTrailingBtn, ev.target)) {
-            if (typeof ev.preventDefault === 'function') ev.preventDefault();
-            if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-            if (ev.type === 'click') {
-              suppressTrailingUntilMs = 0;
-              suppressTrailingBtn = null;
-            }
-            return;
-          }
-        }
-
-        if (!suppressUntilMs) {
-          if (ev && ev.type === 'click' && !overlayEl) scheduleBadgeSync(60);
-          return;
-        }
-        if (Date.now() > suppressUntilMs) {
-          suppressUntilMs = 0;
-          suppressTargetBtn = null;
-          return;
-        }
-        if (ev && overlayEl && typeof overlayEl.contains === 'function' && overlayEl.contains(ev.target)) return;
-        if (ev) {
-          if (typeof ev.preventDefault === 'function') ev.preventDefault();
-          if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-        }
-        if (ev && ev.type === 'click') {
-          suppressUntilMs = 0;
-          suppressTargetBtn = null;
-          if (suppressTimer) {
-            clearTimer(suppressTimer);
-            suppressTimer = 0;
-          }
-        }
+        if (!triggerGesture.onClick(ev) && !triggerGesture.isReplaying() && ev && ev.type === 'click' && !overlayEl) scheduleBadgeSync(60);
       }
 
       function onDocKeyDown(ev) {
-        if (holdState) cancelHold(false);
+        if (hostBridge.isHostDismissEvent(ev)) return;
+        triggerGesture.cancel();
         if (!overlayEl || isDrawerClosing || !ev) return;
 
         if (ev.key === 'Tab') {
@@ -5962,7 +5523,7 @@
       }
 
       function onWindowResize() {
-        if (holdState) cancelHold(false);
+        triggerGesture.cancel();
         if (overlayEl && !isDrawerClosing) {
           clrDrawerTrans();
           refreshCachedLayoutRects(true);
@@ -5998,8 +5559,7 @@
       function onWindowBlur(ev) {
         if (ev && ev.target && root && ev.target !== root) return;
         windowBlurred = true;
-        pendingLongPressReleaseBtn = null;
-        if (holdState) cancelHold(false);
+        triggerGesture.cancel();
         clearDragAndPointerOnBlur();
         syncHostPauseState();
       }
@@ -6013,7 +5573,7 @@
       function onWindowMouseOut(ev) {
         if (isDestroyed || !ev) return;
         if (!ev.relatedTarget && !ev.toElement) {
-          if (holdState) cancelHold(false);
+          triggerGesture.cancel();
           if (!overlayEl || isConfirmClosing || isDrawerClosing) return;
           cancelPendingPointerMoveRaf();
           lastPointerClient.x = -9999;
@@ -6090,9 +5650,9 @@
         doc.documentElement.setAttribute(ROOT_MARKER_ATTR, '1');
         bentoUi.ensureStyles(doc);
         onDoc('pointerdown', onDocPointerDown, true);
-        onDoc('mousedown', onDocMouseDown, true);
+        onDoc('mousedown', triggerGesture.onMouseDown, true);
         onDoc('pointermove', onDocPointerMove, true);
-        onDoc('pointerup', onDocPointerUp, true);
+        onDoc('pointerup', triggerGesture.onUp, true);
         onDoc('pointercancel', onDocPointerCancel, true);
         onDoc('contextmenu', onDocPointerCancel, true);
         onDoc('scroll', onDocScroll, true);
@@ -6110,20 +5670,11 @@
 
       function deactivate() {
         cancelHold(false);
-        pendingLongPressReleaseBtn = null;
-        isReplayingNativeTrigger = false;
+        triggerGesture.reset();
         bentoUi.invalidateComputedThemeCache(doc);
         clearBadgeTimer();
         clearTransientAsync();
         disconnectObservers();
-        if (suppressTimer) {
-          clearTimer(suppressTimer);
-          suppressTimer = 0;
-        }
-        suppressUntilMs = 0;
-        suppressTargetBtn = null;
-        suppressTrailingUntilMs = 0;
-        suppressTrailingBtn = null;
         close({ silent: true, releaseHeavyCaches: true });
         releaseAllHeavyCaches();
         removeAllMiniKeycaps();
@@ -6217,8 +5768,8 @@
             var setT = root && typeof root.setTimeout === 'function' ? root.setTimeout.bind(root) : (typeof setTimeout === 'function' ? setTimeout : null);
             var clrT = root && typeof root.clearTimeout === 'function' ? root.clearTimeout.bind(root) : (typeof clearTimeout === 'function' ? clearTimeout : null);
             if (po.releasedAt) {
-              if (Number(po.releasedAt) - downAt >= 260) { try { open(po.trigger || null); } catch (_e) {} }
-            } else if (!po.trigger || pa >= 260 || !doc || typeof doc.addEventListener !== 'function' || !setT) {
+              if (Number(po.releasedAt) - downAt >= HOLD_OPEN_DELAY_MS) { try { open(po.trigger || null); } catch (_e) {} }
+            } else if (!po.trigger || pa >= HOLD_OPEN_DELAY_MS || !doc || typeof doc.addEventListener !== 'function' || !setT) {
               try { open(po.trigger || null); } catch (_e) {}
             } else {
               var pendingDone = false;
@@ -6235,7 +5786,7 @@
                 if (pendingDone) return;
                 cancelPending();
                 if (!isDestroyed && currentMode === 'on') { try { open(po.trigger || null); } catch (_e) {} }
-              }, Math.max(16, 260 - pa));
+              }, Math.max(16, HOLD_OPEN_DELAY_MS - pa));
             }
           }
         }

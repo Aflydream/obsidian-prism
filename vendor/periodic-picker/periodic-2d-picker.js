@@ -9,8 +9,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
-  var HOLD_RING_MS = 110, HOLD_OPEN_MS = 420, HOLD_DRIFT_SQ = 144;
-  var SUP_CLICK_MS = 650, SUP_TRAIL_MS = 260, SHORT_VP_H = 360, NARROW_W = 620, XS_W = 480, LOCK_GUARD_MS = 280;
+  var HOLD_OPEN_MS = 420;
+  var SHORT_VP_H = 360, NARROW_W = 620, XS_W = 480, LOCK_GUARD_MS = 280;
   var THEME_ATTRS = ['data-ag-cs-palette', 'data-ag-cs-theme', 'data-theme', 'data-ag-cs-light-preset', 'data-ag-cs-accent', 'data-ag-cs-corners', 'data-ag-cs-motion', 'data-ag-cs-perf-mode', 'data-ag-cs-ignore-rm', 'data-ag-cs-effort-memory', 'data-ag-cs-lang', 'class'];
 
   function resolveSibling(rt, key, reqPath) {
@@ -37,6 +37,8 @@
     var sty = resolveSibling(rt, '__agPeriodic2dStyle', './periodic-2d-style.js') || defSty;
     var vw = resolveSibling(rt, '__agPeriodic2dView', './periodic-2d-view.js') || defView;
     var sy = (vw && vw.__sync) || resolveSibling(rt, '__agPeriodic2dSync', './periodic-2d-sync.js') || defSync;
+    var gestureModule = resolveSibling(rt, '__agPeriodicTriggerGesture', './trigger-gesture.js');
+    var drawerMotion = resolveSibling(rt, '__agPeriodicDrawerMotion', './drawer-motion.js');
     var isFn = sy.isFn || function (v) { return typeof v === 'function'; };
 
     var SLOT_BY_Z = cat.SLOT_BY_Z || new Map(), EXCL_RE = cat.EXCLUDED_FAMILY_RE || br.EXCLUDED_FAMILY_RE;
@@ -67,15 +69,14 @@
     var availEls = [], availByZ = new Map(), orchReg = null, orchOn = false;
     var selZ = null, selAux = null, hovZ = null, hovAux = null;
     var effByZ = new Map(), effByAux = new Map(), comZ = null, comAuxBadge = null, telemetry = null;
-    var hold = null, ringOn = false, replaying = false, pendLpBtn = null;
-    var supMs = 0, supBtn = null, trailMs = 0, trailBtn = null;
-    var badgeTm = 0, lockTm = 0, resizeRaf = 0, pendOpenOff = null, pendVerifyTm = 0;
+    var badgeTm = 0, lockTm = 0, resizeRaf = 0, pendOpenOff = null, pendVerifyTm = 0, lastHydrateAt = 0;
+    var hostSizeOff = null, observedHost = null;
     var themeObs = null, liveModelMgr = null, rmMql = null, rmHandler = null;
     var cachedW = (rt && Number(rt.innerWidth)) || 1024, cachedH = (rt && Number(rt.innerHeight)) || 800;
     var dLs = [], rLs = [];
 
-    function onD(t, fn, cap) { if (doc && doc.addEventListener) { doc.addEventListener(t, fn, Boolean(cap)); dLs.push([t, fn, Boolean(cap)]); } }
-    function onR(t, fn, cap) { if (rt && rt.addEventListener) { rt.addEventListener(t, fn, Boolean(cap)); rLs.push([t, fn, Boolean(cap)]); } }
+    function onD(t, fn, opt) { if (doc && doc.addEventListener) { var o = typeof opt === 'object' ? opt : Boolean(opt); doc.addEventListener(t, fn, o); dLs.push([t, fn, o]); } }
+    function onR(t, fn, opt) { if (rt && rt.addEventListener) { var o = typeof opt === 'object' ? opt : Boolean(opt); rt.addEventListener(t, fn, o); rLs.push([t, fn, o]); } }
     function unbind() {
       for (var i = 0; i < dLs.length; i += 1) if (doc && doc.removeEventListener) doc.removeEventListener(dLs[i][0], dLs[i][1], dLs[i][2]);
       for (var j = 0; j < rLs.length; j += 1) if (rt && rt.removeEventListener) rt.removeEventListener(rLs[j][0], rLs[j][1], rLs[j][2]);
@@ -89,14 +90,36 @@
       }
       return { effortMemory: v };
     }
-    function syncHost() { try { if (rt && rt.__agPrism && isFn(rt.__agPrism.sync)) rt.__agPrism.sync(); } catch (e) {} }
+    function syncHost() { try { if (rt && rt.__agPrism && isFn(rt.__agPrism.sync)) rt.__agPrism.sync('composer'); } catch (e) {} }
     function syncRim() { try { if (rt && isFn(rt.__agPrismRimSync)) rt.__agPrismRimSync(); } catch (e) {} syncHost(); }
     function curMotionTier() { return isFn(sty.resolveEffectiveMotion) ? sty.resolveEffectiveMotion(doc, rt) : 'standard'; }
-    function closeDelayMs(tier) { return tier === 'subtle' ? 120 : tier === 'ultra' ? 210 : 175; }
+    function closeDelayMs(tier) { return drawerMotion.duration(tier, true) + 10; }
     function cancelResizeRaf() { if (resizeRaf && cRaf) cRaf(resizeRaf); resizeRaf = 0; }
+    function disposeView(v) { if (v.motion) v.motion.destroy(); v.destroy(); }
     function flushClosing() {
       if (closeTm) { clrT(closeTm); closeTm = 0; }
-      if (closingView) { closingView.destroy(); closingView = null; }
+      if (closingView) { disposeView(closingView); closingView = null; if (!dead) syncRim(); }
+    }
+    function stopHostSizeWatch() {
+      if (hostSizeOff) hostSizeOff();
+      hostSizeOff = null; observedHost = null;
+    }
+    function watchHostSize(host) {
+      if (observedHost === host) return;
+      stopHostSizeWatch(); observedHost = host;
+      var width = cachedW;
+      function changed() {
+        if (dead || !view || observedHost !== host) return;
+        var next = Math.min((rt && Number(rt.innerWidth)) || 1024, Number(host.clientWidth) || cachedW);
+        if (next === width) return;
+        width = next; onResize();
+      }
+      var bus = rt && (rt.__agDomBus || rt.__agPrismDomBus);
+      if (bus && isFn(bus.observeSize)) hostSizeOff = bus.observeSize(host, changed);
+      else if (rt && isFn(rt.ResizeObserver)) {
+        var obs = new rt.ResizeObserver(changed);
+        obs.observe(host); hostSizeOff = function () { obs.disconnect(); };
+      }
     }
     function readDims(hostNode) {
       var rw = (rt && Number(rt.innerWidth)) || 1024;
@@ -153,8 +176,11 @@
         if (badgeTm) clrT(badgeTm);
         badgeTm = setT(function () {
           badgeTm = 0;
-          if (!dead && curMode === 'on') { syncBadges(); if (view) { hydrate(anchorBtn); syncView(); } }
-        }, Math.max(16, Number(delayMs) || 40));
+          if (!dead && curMode === 'on') {
+            syncBadges();
+            if (view) { hydrate(anchorBtn); syncView(); }
+          }
+        }, Math.max(16, Number(delayMs) || 40, view ? 260 - (Date.now() - lastHydrateAt) : 0));
         return;
       }
       if (badgeTm) return;
@@ -184,6 +210,7 @@
     }
 
     function hydrate(btn) {
+      lastHydrateAt = Date.now();
       hostCtx = br.readHostModelContext(btn, rt, doc);
       var mOpts = hostCtx && Array.isArray(hostCtx.modelOptions) ? hostCtx.modelOptions : [];
       var eIdx = hostCtx ? hostCtx.effortIndex : null;
@@ -231,6 +258,7 @@
         effortMemory: effMemOpts().effortMemory,
       });
       if (r) { comZ = r.activeCommittedElementZ; comAuxBadge = r.activeCommittedAuxBadge; }
+      lastHydrateAt = Date.now();
       syncBadges(); syncHost();
     }
 
@@ -311,18 +339,23 @@
           view = vw.createPeriodic2dView({
             doc: doc, root: rt, catalog: cat, styleApi: sty,
             callbacks: {
-              onElementHover: function (z) { if (hovZ !== z || hovAux !== null) { hovZ = z; hovAux = null; syncView(); } },
-              onAuxHover: function (i) { if (hovAux !== i || hovZ !== null) { hovAux = i; hovZ = null; syncView(); } },
-              onHoverClear: function () { if (hovZ !== null || hovAux !== null) { hovZ = null; hovAux = null; syncView(); } },
+              onElementHover: function (z) { if (hovZ !== z || hovAux !== null) { hovZ = z; hovAux = null; if (!view || !view.syncHover || !view.syncHover(hovZ, hovAux)) syncView(); } },
+              onAuxHover: function (i) { if (hovAux !== i || hovZ !== null) { hovAux = i; hovZ = null; if (!view || !view.syncHover || !view.syncHover(hovZ, hovAux)) syncView(); } },
+              onHoverClear: function () { if (hovZ !== null || hovAux !== null) { hovZ = null; hovAux = null; if (!view || !view.syncHover || !view.syncHover(hovZ, hovAux)) syncView(); } },
               onElementClick: onElClick, onAuxClick: onAuxClick, onEffortClick: onEffClick, onClose: close,
             },
           });
+          view.motion = drawerMotion.create({ root: rt, el: view.rootEl, shell: view.shellEl, onSettled: function () {
+            // WAAPI completion has no bubbling transitionend to refresh pointer geometry.
+            if (!dead && view) { view.refreshCursor(); syncRim(); }
+          } });
         }
       }
       var m = sy.resolveHost(doc, br, anchorBtn);
       if (!m.host) return false;
       /* Read geometry first, then batch all DOM mutations offline before a single appendChild (0 getComputedStyle reflow) */
       readDims(m.host);
+      view.motion.capture(m.host, m.inFlow ? anchorBtn : null);
       var freshMount = view.rootEl.parentNode !== m.host;
       view.rootEl.setAttribute('data-in-flow', m.inFlow ? '1' : '0');
       view.rootEl.removeAttribute('data-closing');
@@ -330,6 +363,8 @@
       syncView();
       view.rootEl.setAttribute('data-open', '1');
       if (freshMount) m.host.appendChild(view.rootEl);
+      watchHostSize(m.host);
+      view.motion.open(curMotionTier());
       if (!reviving && view.triggerEnterFx) view.triggerEnterFx();
       if (br.setOpenTooltipSuppression) br.setOpenTooltipSuppression(doc, true);
       if (br.dismissNativeHostMenu) br.dismissNativeHostMenu(hostCtx, doc);
@@ -339,13 +374,14 @@
     }
 
     function close(immediate) {
-      stopLock(); cancelResizeRaf(); hovZ = null; hovAux = null;
+      stopLock(); stopHostSizeWatch(); cancelResizeRaf(); hovZ = null; hovAux = null;
       if (view) {
         var mTier = curMotionTier();
-        if (view.setPrismReflect) view.setPrismReflect(false);
-        if (immediate || dead || mTier === 'off') { flushClosing(); view.destroy(); view = null; }
+        if (immediate || dead || mTier === 'off') { flushClosing(); disposeView(view); view = null; }
         else {
           flushClosing(); closingView = view; view = null;
+          closingView.motion.close(mTier);
+          if (closingView.setPrismReflect) closingView.setPrismReflect(false);
           if (closingView.stopFx) closingView.stopFx();
           closingView.rootEl.setAttribute('data-closing', '1'); closingView.rootEl.setAttribute('data-open', '0');
           closeTm = setT(flushClosing, closeDelayMs(mTier));
@@ -356,173 +392,42 @@
       syncRim();
     }
 
-    function cancelHold(willOpen) {
-      var p = hold, chk = ringOn || Boolean(p && p.ring);
-      if (p) {
-        if (p.rTm) clrT(p.rTm); if (p.oTm) clrT(p.oTm);
-        if (p.ring) {
-          if (isFn(p.ring.remove)) p.ring.remove();
-          else {
-            if (p.ring.raf && cRaf) cRaf(p.ring.raf);
-            if (p.ring.el) sty.safeRemove(p.ring.el);
-          }
-        }
-        hold = null;
-      }
-      ringOn = false;
-      if (chk && doc && doc.querySelectorAll) {
-        var rs = doc.querySelectorAll('.ag-pp-hold-ring');
-        for (var i = 0; i < rs.length; i += 1) sty.safeRemove(rs[i]);
-      }
-      if (p) {
-        if (br.setHoldTooltipSuppression) br.setHoldTooltipSuppression(doc, false);
-        if (!willOpen && !view && br.suppressNativeTooltip) br.suppressNativeTooltip(doc, p.btn, false);
-      }
-    }
-
-    function armSup(b) { supMs = Date.now() + SUP_CLICK_MS; supBtn = b || null; }
-    function armTrail(b) { trailBtn = b || null; trailMs = Date.now() + SUP_TRAIL_MS; }
-
-    function replayNativeClick(btn, meta) {
-      if (!btn || !isFn(btn.dispatchEvent) || dead || isLock(btn)) return false;
-      var m = meta || {}, cx = Number(m.clientX) || 0, cy = Number(m.clientY) || 0;
-      var pid = m.pointerId !== undefined ? m.pointerId : 1;
-      var pt = typeof m.pointerType === 'string' && m.pointerType ? m.pointerType : 'mouse';
-      supMs = 0; supBtn = null; trailMs = 0; trailBtn = null;
-
-      var ok = false; replaying = true;
-      try {
-        var b = { bubbles: true, cancelable: true, composed: true, button: 0, clientX: cx, clientY: cy };
-        var pB = Object.assign({ pointerId: pid, pointerType: pt, isPrimary: true }, b);
-        var mB = Object.assign({ detail: 1 }, b);
-        var seq = [
-          ['pointer', 'pointerdown', Object.assign({ buttons: 1 }, pB)],
-          ['mouse', 'mousedown', Object.assign({ buttons: 1 }, mB)],
-          ['pointer', 'pointerup', Object.assign({ buttons: 0 }, pB)],
-          ['mouse', 'mouseup', Object.assign({ buttons: 0 }, mB)],
-          ['mouse', 'click', Object.assign({ buttons: 0 }, mB)],
-        ];
-        for (var i = 0; i < seq.length; i += 1) { try { btn.dispatchEvent(sy.mkSynthEvent(doc, rt, seq[i][0], seq[i][1], seq[i][2])); ok = true; } catch (e) {} }
-      } finally { replaying = false; }
-
-      armTrail(btn);
-      if (!m.wasNativeMenuOpen && typeof Promise === 'function') {
-        Promise.resolve().then(function () {
-          if (dead || view || !sy.isConn(doc, btn) || sy.isNativeMenuOpen(doc, btn, null)) return;
-          var fb = br.readHostModelContext(btn, rt, doc);
-          if (fb && isFn(fb.setIsOpen)) { try { fb.setIsOpen(true); } catch (e) {} }
-        });
-      }
-      return ok;
-    }
-
-    function isMod(ev) { return dead || curMode === 'off' || !ev || replaying || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey; }
-
+    var triggerGesture = gestureModule.createTriggerGesture({
+      root: rt, doc: doc, bridge: br,
+      isEnabled: function () { return !dead && curMode !== 'off'; },
+      isOpen: function () { return Boolean(view); },
+      getPickerRoot: function () { return view && view.rootEl; },
+      isLocked: isLock, open: open, closeForHold: close,
+      closeForTap: function () { close(true); },
+      createRing: function (button, duration) { return sy.spawnHoldRing(doc, rt, sty, button, reqRaf, duration, 0); },
+    });
+    function replayNativeClick(button, meta) { return triggerGesture.replayNativeClick(button, meta); }
     function onDown(ev) {
-      if (isMod(ev)) return;
-      var tgt = sy.normTarget(ev.target);
-      if (view && sy.isIn(view.rootEl, tgt)) return;
-      var trig = br.matchModelTriggerButton(tgt, rt, doc);
-      if (!trig) { if (view) close(); return; }
-      if (isLock(trig)) { cancelHold(false); if (view) close(); return; }
-      sy.stopEv(ev); cancelHold(false); pendLpBtn = null; trailMs = 0; trailBtn = null;
-      if (br.setHoldTooltipSuppression) br.setHoldTooltipSuppression(doc, true);
-      if (br.suppressNativeTooltip) br.suppressNativeTooltip(doc, trig, true);
-      var sx = Number(ev.clientX) || 0, sy0 = Number(ev.clientY) || 0;
-      var st = {
-        btn: trig, wasOpen: Boolean(view), wasNativeMenuOpen: sy.isNativeMenuOpen(doc, trig, view ? view.rootEl : null),
-        pid: ev.pointerId !== undefined ? ev.pointerId : 1, pt: typeof ev.pointerType === 'string' && ev.pointerType ? ev.pointerType : 'mouse',
-        sx: sx, sy: sy0, lx: sx, ly: sy0, drifted: false, longP: false, ring: null, rTm: 0, oTm: 0,
-      };
-      hold = st;
-      st.rTm = setT(function () {
-        if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; }
-        st.rTm = 0;
-        st.ring = sy.spawnHoldRing(doc, rt, sty, trig, reqRaf, HOLD_OPEN_MS, HOLD_RING_MS);
-        if (st.ring) ringOn = true;
-      }, HOLD_RING_MS);
-      st.oTm = setT(function () {
-        if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; }
-        st.longP = true; pendLpBtn = trig; cancelHold(true); armSup(trig);
-        if (st.wasOpen) close(); else open(trig);
-      }, HOLD_OPEN_MS);
+      if (!triggerGesture.accepts(ev)) return;
+      var target = sy.normTarget(ev.target);
+      if (view && sy.isIn(view.rootEl, target)) return;
+      var button = br.matchModelTriggerButton(target, rt, doc);
+      if (!button) { triggerGesture.cancel(); if (view) close(); return; }
+      triggerGesture.onDown(ev, button);
     }
-
-    function onMouseDown(ev) {
-      if (isMod(ev) || (view && sy.isIn(view.rootEl, sy.normTarget(ev.target)))) return;
-      var tgt = sy.normTarget(ev.target), nowMs = Date.now();
-      if ((hold && sy.isIn(hold.btn, tgt)) || (supMs && nowMs <= supMs && (!supBtn || sy.isIn(supBtn, tgt))) || (trailMs && nowMs <= trailMs && sy.isIn(trailBtn, tgt))) sy.stopEv(ev);
-    }
-
-    function onMove(ev) {
-      if (!hold || !ev || dead) return;
-      var mx = Number(ev.clientX) || 0, my = Number(ev.clientY) || 0;
-      hold.lx = mx; hold.ly = my;
-      var dx = mx - hold.sx, dy = my - hold.sy;
-      if (!hold.drifted && dx * dx + dy * dy >= HOLD_DRIFT_SQ) {
-        hold.drifted = true;
-        if (hold.rTm) { clrT(hold.rTm); hold.rTm = 0; }
-        if (hold.oTm) { clrT(hold.oTm); hold.oTm = 0; }
-        if (hold.ring) {
-          if (isFn(hold.ring.remove)) hold.ring.remove();
-          else {
-            if (hold.ring.raf && cRaf) cRaf(hold.ring.raf);
-            if (hold.ring.el) sty.safeRemove(hold.ring.el);
-          }
-          hold.ring = null;
-        }
-        if (br.setHoldTooltipSuppression) br.setHoldTooltipSuppression(doc, false);
-        if (br.suppressNativeTooltip) br.suppressNativeTooltip(doc, hold.btn, false);
-      }
-    }
-
-    function onUp(ev) {
-      if (dead || curMode === 'off' || !ev || replaying) return;
-      if (pendLpBtn) {
-        var lp = pendLpBtn; pendLpBtn = null; armSup(lp);
-        if (!view || !sy.isIn(view.rootEl, sy.normTarget(ev.target))) sy.stopEv(ev);
-        return;
-      }
-      if (!hold) return;
-      var st = hold, btn = st.btn;
-      if (isLock(btn)) { cancelHold(false); armTrail(btn); if (view) close(); return; }
-      var ux = ev.clientX !== undefined ? Number(ev.clientX) || st.sx : st.lx;
-      var uy = ev.clientY !== undefined ? Number(ev.clientY) || st.sy : st.ly;
-      var dx = ux - st.sx, dy = uy - st.sy, drifted = st.drifted || dx * dx + dy * dy >= HOLD_DRIFT_SQ;
-      sy.stopEv(ev); cancelHold(false);
-      var inBtn = sy.isIn(btn, sy.normTarget(ev.target));
-      if ((!drifted || inBtn) && !st.longP && sy.isConn(doc, btn)) {
-        if (view) close(true);
-        replayNativeClick(btn, { clientX: ux, clientY: uy, pointerId: ev.pointerId !== undefined ? ev.pointerId : st.pid, pointerType: typeof ev.pointerType === 'string' && ev.pointerType ? ev.pointerType : st.pt, wasNativeMenuOpen: st.wasNativeMenuOpen });
-      } else armTrail(btn);
-    }
-
-    function onCancel() { pendLpBtn = null; if (hold) { var b = hold.btn; cancelHold(false); armTrail(b); } }
-
     function onSupClick(ev) {
-      if (replaying) return;
-      var tgt = sy.normTarget(ev && ev.target);
-      if (trailMs) {
-        if (Date.now() > trailMs) { trailMs = 0; trailBtn = null; }
-        else if (ev && sy.isIn(trailBtn, tgt)) { sy.stopEv(ev); if (ev.type === 'click') { trailMs = 0; trailBtn = null; } return; }
-      }
-      if (!supMs) { if (ev && ev.type === 'click' && !view) scheduleBadgeSync(60); return; }
-      if (Date.now() > supMs) { supMs = 0; supBtn = null; return; }
-      if (ev && view && sy.isIn(view.rootEl, tgt)) return;
-      sy.stopEv(ev);
-      if (ev && ev.type === 'click') { supMs = 0; supBtn = null; }
+      if (!triggerGesture.onClick(ev) && !triggerGesture.isReplaying() && ev && ev.type === 'click' && !view) scheduleBadgeSync(60);
     }
+    function onCancel(ev) { triggerGesture.cancel(ev); }
+    function onVisibility() { if (doc.hidden) triggerGesture.cancel(); }
 
     function onKey(ev) {
-      if (hold) cancelHold(false);
+      if (br.isHostDismissEvent(ev)) return;
+      triggerGesture.cancel();
       if (!view || !ev) return;
       if (ev.key === 'Escape') { sy.stopEv(ev); close(); return; }
       if (sy.isEditable(ev, doc, view.rootEl)) return;
     }
 
     function onResize() {
-      if (hold) cancelHold(false);
+      triggerGesture.cancel();
       if (!view || dead) return;
+      view.motion.settle();
       if (!reqRaf) { readDims(view.rootEl.parentElement); syncView(); if (view.refreshCursor) view.refreshCursor(true); return; }
       if (resizeRaf) return;
       resizeRaf = reqRaf(function () {
@@ -537,6 +442,7 @@
     function onEnvChange() {
       if (dead || curMode === 'off') return;
       sty.invalidateComputedThemeCache(doc);
+      if (curMotionTier() === 'off') { if (view) view.motion.settle(); flushClosing(); }
       syncBadges();
       if (view) { readDims(view.rootEl.parentElement); syncView(); }
     }
@@ -562,9 +468,9 @@
       try { delete rt.__agPeriodicPendingOpen; } catch (e) { rt.__agPeriodicPendingOpen = null; }
       var dAt = Number(po.pointerDownAt) || 0, age = Date.now() - dAt;
       if (!po.autoOpen || po.releasedEarly || !Number.isFinite(age) || age < 0 || age >= 2500) return;
-      if (po.releasedAt) { if (Number(po.releasedAt) - dAt >= 260) try { open(po.trigger || null); } catch (e) {} return; }
-      if (!po.trigger || age >= 260 || !doc || !doc.addEventListener) { try { open(po.trigger || null); } catch (e) {} return; }
-      var trig = po.trigger, wasOpenAtMount = sy.isNativeMenuOpen(doc, trig, null), done = false, tm = 0;
+      if (po.releasedAt) { if (Number(po.releasedAt) - dAt >= HOLD_OPEN_MS) try { open(po.trigger || null); } catch (e) {} return; }
+      if (!po.trigger || age >= HOLD_OPEN_MS || !doc || !doc.addEventListener) { try { open(po.trigger || null); } catch (e) {} return; }
+      var trig = po.trigger, wasOpenAtMount = gestureModule.nativeMenuOpen(doc, trig, null), done = false, tm = 0;
       var off = function () {
         if (done) return; done = true; if (tm) { clrT(tm); tm = 0; }
         try { doc.removeEventListener('pointerup', onPendUp, true); doc.removeEventListener('pointercancel', off, true); } catch (e) {}
@@ -578,34 +484,35 @@
         if (pendVerifyTm) clrT(pendVerifyTm);
         pendVerifyTm = setT(function () {
           pendVerifyTm = 0;
-          if (dead || view || !sy.isConn(doc, trig) || isLock(trig) || sy.isNativeMenuOpen(doc, trig, null)) return;
+          if (dead || view || !sy.isConn(doc, trig) || isLock(trig) || gestureModule.nativeMenuOpen(doc, trig, null)) return;
           replayNativeClick(trig, { clientX: cx, clientY: cy, pointerId: pid, pointerType: pt, wasNativeMenuOpen: false });
         }, 85);
       };
       pendOpenOff = off; doc.addEventListener('pointerup', onPendUp, true); doc.addEventListener('pointercancel', off, true);
-      tm = setT(function () { if (!done) { off(); if (!dead && curMode === 'on') try { open(trig || null); } catch (e) {} } }, Math.max(16, 260 - age));
+      tm = setT(function () { if (!done) { off(); if (!dead && curMode === 'on') try { open(trig || null); } catch (e) {} } }, Math.max(16, HOLD_OPEN_MS - age));
     }
 
     function activate() {
       if (!doc || !doc.documentElement) return;
       doc.documentElement.setAttribute(sty.ROOT_MARKER_ATTR, '1'); sty.ensureStyles(doc);
-      onD('pointerdown', onDown, true); onD('mousedown', onMouseDown, true);
-      onD('pointermove', onMove, true); onD('pointerup', onUp, true);
+      onD('pointerdown', onDown, true); onD('mousedown', triggerGesture.onMouseDown, true);
+      onD('pointermove', triggerGesture.onMove, { capture: true, passive: true }); onD('pointerup', triggerGesture.onUp, true);
       onD('pointercancel', onCancel, true); onD('contextmenu', onCancel, true);
+      onD('scroll', onCancel, { capture: true, passive: true }); onD('visibilitychange', onVisibility, false); onR('blur', onCancel, false);
       onD('mouseup', onSupClick, true); onD('click', onSupClick, true);
-      onD('keydown', onKey, true); onR('resize', onResize, false);
+      onD('keydown', onKey, true); onR('resize', onResize, { passive: true });
       watchTheme(); syncBadges();
     }
 
     function deactivate() {
       if (pendOpenOff) pendOpenOff();
       if (pendVerifyTm) { clrT(pendVerifyTm); pendVerifyTm = 0; }
-      cancelHold(false); cancelResizeRaf(); pendLpBtn = null; replaying = false;
+      triggerGesture.reset(); cancelResizeRaf();
       if (badgeTm) { clrT(badgeTm); badgeTm = 0; }
       if (liveModelMgr) liveModelMgr.disconnect();
       if (themeObs) { try { themeObs.disconnect(); } catch (e) {} themeObs = null; }
       if (rmMql && rmHandler && isFn(rmMql.removeEventListener)) { try { rmMql.removeEventListener('change', rmHandler); } catch (e2) {} }
-      rmMql = null; rmHandler = null; supMs = 0; supBtn = null; trailMs = 0; trailBtn = null;
+      rmMql = null; rmHandler = null;
       close(true); unbind(); sty.invalidateComputedThemeCache(doc);
       if (sty.cleanupUiResiduals) sty.cleanupUiResiduals(doc);
     }

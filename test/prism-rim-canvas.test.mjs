@@ -119,6 +119,60 @@ function createMockRimDom() {
   return { doc, html, boxes, makeEl };
 }
 
+test('rim ignores child compositor effects and refreshes moved ancestors without rescanning boxes', (t) => {
+  const { doc, boxes, makeEl } = createMockRimDom();
+  const listeners = new Map(), rafs = [], timers = new Map();
+  let now = 100, scans = 0, reads = 0, nextTimer = 1, resize;
+  doc.addEventListener = (name, fn) => listeners.set(name, fn);
+  doc.removeEventListener = (name) => listeners.delete(name);
+  const query = doc.querySelectorAll;
+  doc.querySelectorAll = sel => { scans++; return query(sel); };
+  const parent = makeEl('div'), box = makeEl('div', { 'data-ag-cs-prism-box': '1' });
+  const child = makeEl('button'); parent.appendChild(box); box.appendChild(child); boxes.push(box);
+  const rect = box.getBoundingClientRect;
+  box.getBoundingClientRect = () => { reads++; return rect(); };
+  const replacements = {
+    document: doc, performance: { now: () => now },
+    requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; }, cancelAnimationFrame() {},
+    setTimeout: fn => { const id = nextTimer++; timers.set(id, fn); return id; }, clearTimeout: id => timers.delete(id),
+    ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} unobserve() {} disconnect() {} },
+    __agDomBus: undefined, __agPrismDomBus: undefined,
+  };
+  const saved = new Map(Object.keys(replacements).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const [k, value] of Object.entries(replacements)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
+  t.after(() => { for (const [k, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, k, descriptor); else delete globalThis[k]; } });
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false, isDarkTheme: () => true, motionReduced: () => false,
+    getMinFrameGapMs: () => 0, getAmbientIntensity: () => 1, canMountRealCanvas: () => true,
+    setAttrIfChanged: (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); },
+    runGuardedMut: fn => fn(),
+  });
+  const flush = () => { while (rafs.length) rafs.shift()(now += 16); };
+  try {
+    ctl.onPointerMove({ clientX: 250, clientY: 210, target: box }); flush();
+    const initialScans = scans, initialReads = reads;
+    for (let i = 0; i < 20; i++) {
+      listeners.get('animationend')({ type: 'animationend', target: child, animationName: 'agPp2dPress' });
+      listeners.get('transitionend')({ type: 'transitionend', target: child, propertyName: 'transform' });
+      flush();
+    }
+    assert.equal(scans, initialScans, 'Child effects must not scan the document');
+    assert.equal(reads, initialReads, 'Child transforms must not invalidate ancestor geometry');
+    assert.equal(rafs.length, 0);
+    listeners.get('transitionend')({ type: 'transitionend', target: parent, propertyName: 'transform' }); flush();
+    assert.ok(reads > initialReads, 'Ancestor movement must refresh geometry');
+    assert.equal(scans, initialScans, 'Movement must reuse known boxes');
+    const beforeLayout = reads;
+    listeners.get('transitionend')({ type: 'transitionend', target: child, propertyName: 'margin-top' }); flush();
+    assert.equal(reads, beforeLayout, 'Descendant transitions stay ignored while ResizeObserver handles real box size changes');
+    const beforeResize = reads;
+    resize([]); flush();
+    assert.ok(reads > beforeResize, 'ResizeObserver still invalidates child-driven box size changes');
+  } finally { ctl.teardown(); }
+  assert.equal(listeners.size, 0);
+  assert.equal(timers.size, 0);
+});
+
 test('surface-composer-card 使用全周 prism rim，interaction-takeover-card 与 queued-messages-card 统一底边环境反射', () => {
   const { doc, boxes, makeEl } = createMockRimDom();
   const prevDoc = globalThis.document;

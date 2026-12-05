@@ -123,6 +123,7 @@
   function getI18nPack(lang) { return I18N_PACKS[normalizePeriodicLang(lang) || 'en'] || I18N_PACKS.en; }
   function clearChildren(n) { if (!n) return; while (n.firstChild) n.removeChild(n.firstChild); }
   function sa(el, k, v) { var s = String(v); if (el.getAttribute(k) !== s) el.setAttribute(k, s); }
+  function setClass(el, name, on) { if (el.classList.contains(name) !== on) el.classList[on ? 'add' : 'remove'](name); }
   function mkCloseSvg(doc, mkSvg) {
     var s = mkSvg(doc, 'svg', { width: '12', height: '12', viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': 'true' });
     s.appendChild(mkSvg(doc, 'path', { d: 'M3 3L9 9M9 3L3 9', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round' }));
@@ -162,6 +163,7 @@
     var effRow = mkEl(doc, 'div', 'ag-pp2d-effort-row');
     var effBar = mkEl(doc, 'div', 'ag-pp2d-effort-bar'); sa(effBar, 'role', 'radiogroup'); sa(effBar, 'data-testid', 'ag-pp-effort-bar');
     var effCur = mkEl(doc, 'span', 'ag-pp2d-effort-cursor'); sa(effCur, 'aria-hidden', 'true');
+    var cursorMotion = rt.__agPeriodicSelectionEffects.createCursorMotion(rt, effCur);
     var effNote = mkEl(doc, 'div', 'ag-pp2d-effort-note muted'); sa(effNote, 'data-testid', 'ag-pp-effort-note'); effNote.hidden = true;
     effRow.appendChild(effBar); effRow.appendChild(effNote);
     wellEl.appendChild(wTitle); wellEl.appendChild(wSub); wellEl.appendChild(effRow);
@@ -169,13 +171,10 @@
 
     var els90 = cat && Array.isArray(cat.ELEMENTS_90) ? cat.ELEMENTS_90 : [];
     var cellByZ = new Map(), cellByRC = new Map(), rcByZ = new Map(), nearCells = [];
-    var curMotion = 'standard', fxTimers = new Set(), spotRaf = 0, spotHideTm = 0, shellRect = null, pendX = 0, pendY = 0;
-    var swapFlip = false, auxBtnByIdx = new Map();
+    var curMotion = 'standard', spotRaf = 0, spotHideTm = 0, shellRect = null, pendX = 0, pendY = 0, lastMx = -9999, lastMy = -9999;
+    var auxBtnByIdx = new Map(), lastSt = null, lastPk = null;
+    function setTxt(el, v) { if (el.textContent !== v) el.textContent = v; }
 
-    function trackTimer(fn, ms) {
-      var id = setT(function () { fxTimers.delete(id); fn(); }, ms);
-      fxTimers.add(id); return id;
-    }
     function setPrismReflect(active) {
       if (active) { sa(shellEl, 'data-ag-cs-prism-box', '1'); sa(shellEl, 'data-ag-cs-prism-reflect', 'top'); }
       else { shellEl.removeAttribute('data-ag-cs-prism-box'); }
@@ -200,24 +199,25 @@
       }
     }
     function cancelSpotRaf() { if (spotRaf && cRaf) cRaf(spotRaf); spotRaf = 0; }
-    function clearSpotHide() { if (spotHideTm) { clrT(spotHideTm); fxTimers.delete(spotHideTm); spotHideTm = 0; } }
+    function clearSpotHide() { if (spotHideTm) { clrT(spotHideTm); spotHideTm = 0; } }
     function hideSpot(immediate) {
-      cancelSpotRaf(); clearSpotHide(); shellRect = null; sty.setStyleVar(spotEl, '--p2-spot-op', '0');
+      cancelSpotRaf(); clearSpotHide(); shellRect = null; lastMx = lastMy = -9999; sty.setStyleVar(spotEl, '--p2-spot-op', '0');
       if (immediate) rootEl.removeAttribute('data-spot');
-      else if (rootEl.getAttribute('data-spot') === '1') spotHideTm = trackTimer(function () { spotHideTm = 0; rootEl.removeAttribute('data-spot'); }, 190);
+      else if (rootEl.getAttribute('data-spot') === '1') spotHideTm = setT(function () { spotHideTm = 0; rootEl.removeAttribute('data-spot'); }, 190);
     }
     function flushSpot() {
       spotRaf = 0;
-      if (curMotion !== 'ultra' || !shellRect) { hideSpot(true); return; }
+      if (curMotion !== 'ultra') { hideSpot(true); return; }
+      if (!shellRect && typeof shellEl.getBoundingClientRect === 'function') shellRect = shellEl.getBoundingClientRect();
+      if (!shellRect || shellRect.width <= 0) { hideSpot(true); return; }
       clearSpotHide(); sa(rootEl, 'data-spot', '1');
-      sty.setStyleVar(spotEl, '--p2-mx', Math.round(pendX - shellRect.left) + 'px');
-      sty.setStyleVar(spotEl, '--p2-my', Math.round(pendY - shellRect.top) + 'px');
+      var mx = Math.round(pendX - shellRect.left), my = Math.round(pendY - shellRect.top);
+      if (mx !== lastMx) { lastMx = mx; sty.setStyleVar(spotEl, '--p2-mx', mx + 'px'); }
+      if (my !== lastMy) { lastMy = my; sty.setStyleVar(spotEl, '--p2-my', my + 'px'); }
       sty.setStyleVar(spotEl, '--p2-spot-op', '1');
     }
     function queueSpot(ev) {
       if (curMotion !== 'ultra' || !ev) return;
-      if (!shellRect && typeof shellEl.getBoundingClientRect === 'function') shellRect = shellEl.getBoundingClientRect();
-      if (!shellRect || shellRect.width <= 0) return;
       pendX = Number(ev.clientX) || 0; pendY = Number(ev.clientY) || 0;
       if (!spotRaf) { if (reqRaf) spotRaf = reqRaf(flushSpot); else flushSpot(); }
     }
@@ -242,10 +242,10 @@
     }
     gridEl.addEventListener('pointerenter', function (ev) {
       if (curMotion !== 'ultra') return;
-      if (typeof shellEl.getBoundingClientRect === 'function') shellRect = shellEl.getBoundingClientRect();
+      shellRect = null;
       queueSpot(ev);
     });
-    gridEl.addEventListener('pointermove', queueSpot);
+    gridEl.addEventListener('pointermove', queueSpot, { passive: true });
     gridEl.addEventListener('pointerleave', function () { hideSpot(); clearNear(); if (cb.onHoverClear) cb.onHoverClear(); });
 
     var auxRail = mkEl(doc, 'div', 'ag-pp2d-aux-rail'); sa(auxRail, 'data-testid', 'ag-pp-aux-rail');
@@ -258,7 +258,7 @@
     shellEl.appendChild(veilEl); shellEl.appendChild(spotEl); shellEl.appendChild(gridEl); shellEl.appendChild(auxRail);
     drawerEl.appendChild(shellEl); rootEl.appendChild(drawerEl);
 
-    var lastCellsSig = '', lastAuxSig = '', lastEffSig = '', lastCurKey = '', cursorRaf = 0, effBtns = new Map(), actEffBtn = null;
+    var lastCellsSig = '', lastEffSig = '', lastCurKey = '', cursorRaf = 0, effBtns = new Map(), actEffBtn = null;
 
     function cancelCursorRaf() { if (cursorRaf && cRaf) cRaf(cursorRaf); cursorRaf = 0; }
 
@@ -271,14 +271,13 @@
       var tx = x + ins, cw = Math.max(8, w - ins * 2), cKey = tx + ':' + cw;
       if (cKey === lastCurKey && effBar.getAttribute('data-cursor-ready') === '1') return;
       lastCurKey = cKey;
-      sty.setStyleVar(effCur, 'transform', 'translateX(' + tx + 'px)');
-      sty.setStyleVar(effCur, 'width', cw + 'px');
+      cursorMotion.move(tx, cw, curMotion);
       sa(effBar, 'data-cursor-ready', '1');
     }
 
     function posCursor(btn, syncNow) {
       actEffBtn = btn || null;
-      if (!actEffBtn || effBar.hidden) { cancelCursorRaf(); lastCurKey = ''; effBar.removeAttribute('data-cursor-ready'); return; }
+      if (!actEffBtn || effBar.hidden) { cancelCursorRaf(); cursorMotion.stop(); lastCurKey = ''; effBar.removeAttribute('data-cursor-ready'); return; }
       if (syncNow || !reqRaf) { cancelCursorRaf(); measureCursorNow(); return; }
       if (!cursorRaf) cursorRaf = reqRaf(measureCursorNow);
     }
@@ -310,43 +309,52 @@
 
     function syncAux(st, pk) {
       var list = Array.isArray(st.effectiveAuxAll) ? st.effectiveAuxAll : [];
-      var orch = Boolean(st.orchLatched), selA = st.selectedAuxIndex;
-      var vis = [], sig = [st.lang, orch ? '1' : '0', String(selA)];
-      for (var i = 0; i < list.length; i += 1) {
-        var s = list[i];
-        if (!s || !s.id || String(s.id).indexOf('blind-') === 0 || (!s.available && !s.orchLocked)) continue;
-        vis.push({ slot: s, idx: i }); sig.push(s.id + ':' + (s.available ? 1 : 0) + ':' + (s.orchLocked ? 1 : 0));
+      var orch = Boolean(st.orchLatched), selected = st.selectedAuxIndex, active = new Set();
+      for (var index = 0; index < list.length; index += 1) {
+        var slot = list[index];
+        if (!slot || !slot.id || String(slot.id).indexOf('blind-') === 0 || (!slot.available && !slot.orchLocked)) continue;
+        active.add(index);
+        var button = auxBtnByIdx.get(index);
+        if (!button) {
+          button = mkEl(doc, 'button', 'ag-pp2d-aux-btn'); button.type = 'button';
+          (function (node, slotIndex) {
+            var hover = function () { clearNear(); if (cb.onAuxHover) cb.onAuxHover(slotIndex); };
+            node.addEventListener('pointerenter', hover); node.addEventListener('focus', hover);
+            node.addEventListener('click', function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); if (cb.onAuxClick) cb.onAuxClick(slotIndex); });
+          })(button, index);
+          auxBtnByIdx.set(index, button);
+        }
+        var isOrch = slot.id === 'orchestrator', locked = Boolean(!isOrch && slot.orchLocked);
+        setTxt(button, fmtAuxBtn(slot, orch, pk, st.resolveAuxCode));
+        sa(button, 'data-aux-id', slot.id); sa(button, 'data-aux-index', index);
+        sa(button, 'data-available', slot.available ? '1' : '0'); sa(button, 'data-orch-locked', locked ? '1' : '0');
+        setClass(button, 'is-selected', Boolean(!isOrch && slot.available && selected === index));
+        setClass(button, 'is-orch-locked', locked); setClass(button, 'is-orch-latched', isOrch && orch);
+        if (isOrch) sa(button, 'data-latched', orch ? '1' : '0'); else button.removeAttribute('data-latched');
+        if (locked) { sa(button, 'aria-disabled', 'true'); button.removeAttribute('aria-pressed'); }
+        else { button.removeAttribute('aria-disabled'); sa(button, 'aria-pressed', (isOrch ? orch : slot.available && selected === index) ? 'true' : 'false'); }
       }
-      var next = sig.join('|');
-      if (next === lastAuxSig) return;
-      lastAuxSig = next; auxBtnByIdx.clear(); clearChildren(auxList);
-      for (var k = 0; k < vis.length; k += 1) {
-        (function (sl, idx) {
-          var isO = sl.id === 'orchestrator', isLk = Boolean(!isO && sl.orchLocked), isS = Boolean(!isO && sl.available && selA === idx);
-          var b = mkEl(doc, 'button', 'ag-pp2d-aux-btn', fmtAuxBtn(sl, orch, pk, st.resolveAuxCode)); b.type = 'button';
-          sa(b, 'data-aux-id', sl.id); sa(b, 'data-aux-index', idx); sa(b, 'data-available', sl.available ? '1' : '0'); sa(b, 'data-orch-locked', isLk ? '1' : '0');
-          if (isO) { sa(b, 'data-latched', orch ? '1' : '0'); sa(b, 'aria-pressed', orch ? 'true' : 'false'); if (orch) b.classList.add('is-orch-latched'); }
-          else if (isLk) { b.classList.add('is-orch-locked'); sa(b, 'aria-disabled', 'true'); }
-          else { if (isS) b.classList.add('is-selected'); sa(b, 'aria-pressed', isS ? 'true' : 'false'); }
-          var onAh = function () { clearNear(); if (cb.onAuxHover) cb.onAuxHover(idx); };
-          b.addEventListener('pointerenter', onAh); b.addEventListener('focus', onAh);
-          b.addEventListener('click', function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); if (cb.onAuxClick) cb.onAuxClick(idx); });
-          auxBtnByIdx.set(idx, b); auxList.appendChild(b);
-        })(vis[k].slot, vis[k].idx);
-      }
+      auxBtnByIdx.forEach(function (button, index) { if (!active.has(index)) { sty.safeRemove(button); auxBtnByIdx.delete(index); } });
+      // Preserve node identity, keyboard focus and in-flight press animations.
+      var previous = null;
+      active.forEach(function (index) {
+        var button = auxBtnByIdx.get(index), next = previous ? previous.nextSibling : auxList.firstChild;
+        if (button !== next) auxList.insertBefore(button, next || null);
+        previous = button;
+      });
     }
 
-    function syncEffort(levels, actEff, note, pk, key) {
-      if (note) { effRow.hidden = false; effBar.hidden = true; effNote.hidden = false; effNote.textContent = note; posCursor(null); return; }
+    function syncEffort(levels, actEff, note, pk) {
+      if (note) { effRow.hidden = false; effBar.hidden = true; effNote.hidden = false; setTxt(effNote, note); posCursor(null); return; }
       if (!Array.isArray(levels) || levels.length < 2) {
         effBar.hidden = true; posCursor(null);
-        if (Array.isArray(levels) && levels.length === 1) { effRow.hidden = false; effNote.hidden = false; effNote.textContent = pk.noTiersNote; }
-        else { effNote.hidden = true; effNote.textContent = ''; effRow.hidden = true; }
+        if (Array.isArray(levels) && levels.length === 1) { effRow.hidden = false; effNote.hidden = false; setTxt(effNote, pk.noTiersNote); }
+        else { effNote.hidden = true; setTxt(effNote, ''); effRow.hidden = true; }
         return;
       }
       var wasHidden = effBar.hidden;
       effRow.hidden = false; effNote.hidden = true; effBar.hidden = false; sa(effBar, 'aria-label', pk.thinkAria);
-      var sig = key + ':' + levels.map(function (lv) { return lv.effort; }).join(',');
+      var sig = levels.map(function (lv) { return lv.effort + ':' + ((pk.effLabels && pk.effLabels[lv.effort]) || lv.label || lv.effort); }).join('|');
       var rebuilt = sig !== lastEffSig;
       if (rebuilt) {
         lastEffSig = sig; lastCurKey = ''; effBtns.clear(); clearChildren(effBar);
@@ -380,102 +388,94 @@
         if (hs) {
           if (orch && st.fullAvailableByZ && st.fullAvailableByZ.has(st.hoveredZ)) {
             var le = st.fullAvailableByZ.get(st.hoveredZ);
-            wTitle.textContent = hs.z + hs.symbol + ' · ' + ((le && le.baseName) || hs.name);
-            wSub.textContent = ((pk.elSub && pk.elSub[hs.z]) || hs.name) + ' · ' + ctxSuf;
-            syncEffort([], '', hs.z === 1 ? pk.orch1hNote : pk.orchLockedNote, pk, 'lock-' + hs.z);
+            setTxt(wTitle, hs.z + hs.symbol + ' · ' + ((le && le.baseName) || hs.name));
+            setTxt(wSub, ((pk.elSub && pk.elSub[hs.z]) || hs.name) + ' · ' + ctxSuf);
+            syncEffort([], '', hs.z === 1 ? pk.orch1hNote : pk.orchLockedNote, pk);
           } else {
             var zhElName = st.lang === 'zh-TW' ? toZhTwElement(hs.zh) : hs.zh;
-            wTitle.textContent = hs.numLabel + ' · ' + hs.symbol + ' · ' + (isZh && zhElName ? zhElName + ' / ' + hs.name : hs.name);
-            wSub.textContent = hs.mass + ' u · ' + pk.grpPre + hs.col + pk.grpSuf + ' · ' + ((pk.groups && pk.groups[hs.group]) || hs.group);
-            syncEffort([], '', '', pk, 'blind-' + hs.z);
+            setTxt(wTitle, hs.numLabel + ' · ' + hs.symbol + ' · ' + (isZh && zhElName ? zhElName + ' / ' + hs.name : hs.name));
+            setTxt(wSub, hs.mass + ' u · ' + pk.grpPre + hs.col + pk.grpSuf + ' · ' + ((pk.groups && pk.groups[hs.group]) || hs.group));
+            syncEffort([], '', '', pk);
           }
           return;
         }
       }
       if (st.hoveredAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.hoveredAuxIndex]) {
         var ha = st.effectiveAuxAll[st.hoveredAuxIndex];
-        wTitle.textContent = fmtAuxTitle(ha, orch, pk, st.resolveAuxCode);
-        if (ha.id === 'orchestrator') { wSub.textContent = pk.orchTitle + ' · ' + ctxSuf; syncEffort([], '', '', pk, 'aux-orch'); return; }
-        wSub.textContent = auxSub(ha, pk) + ' · ' + ctxSuf;
-        if (ha.orchLocked) syncEffort([], '', pk.orchLockedNote, pk, 'aux-lock-' + ha.id);
-        else syncEffort(ha.levels, st.getEffortForAux(st.hoveredAuxIndex, ha), '', pk, 'aux-' + ha.id);
+        setTxt(wTitle, fmtAuxTitle(ha, orch, pk, st.resolveAuxCode));
+        if (ha.id === 'orchestrator') { setTxt(wSub, pk.orchTitle + ' · ' + ctxSuf); syncEffort([], '', '', pk); return; }
+        setTxt(wSub, auxSub(ha, pk) + ' · ' + ctxSuf);
+        if (ha.orchLocked) syncEffort([], '', pk.orchLockedNote, pk);
+        else syncEffort(ha.levels, st.getEffortForAux(st.hoveredAuxIndex, ha), '', pk);
         return;
       }
       var fZ = st.hoveredZ !== null && st.availableByZ && st.availableByZ.has(st.hoveredZ) ? st.hoveredZ : (st.selectedAuxIndex === null ? st.selectedZ : null);
       if (fZ !== null && st.availableByZ && st.availableByZ.has(fZ)) {
         var en = st.availableByZ.get(fZ);
         var pre = orch ? (st.formatOrchElBadge ? st.formatOrchElBadge(fZ) : '0·' + fZ + en.symbol) : fZ + en.symbol;
-        wTitle.textContent = orch ? pre + ' · Orchestrator (' + en.name + ' + 1H)' : pre + ' · ' + en.baseName;
-        wSub.textContent = (orch ? pk.orchTitle : (pk.elSub && pk.elSub[fZ]) || en.name) + ' · ' + ctxSuf;
-        syncEffort(en.levels, st.getEffortForZ(fZ, en), '', pk, 'el-' + fZ);
+        setTxt(wTitle, orch ? pre + ' · Orchestrator (' + en.name + ' + 1H)' : pre + ' · ' + en.baseName);
+        setTxt(wSub, (orch ? pk.orchTitle : (pk.elSub && pk.elSub[fZ]) || en.name) + ' · ' + ctxSuf);
+        syncEffort(en.levels, st.getEffortForZ(fZ, en), '', pk);
         return;
       }
       if (st.selectedAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.selectedAuxIndex]) {
         var saSlot = st.effectiveAuxAll[st.selectedAuxIndex];
         var ap = orch ? (st.formatOrchAuxBadge ? st.formatOrchAuxBadge(saSlot.id, saSlot.shortLabel || saSlot.title) : '0·' + saSlot.shortLabel) : '';
-        wTitle.textContent = orch ? ap + ' · Orchestrator (' + saSlot.title + ' + 1H)' : fmtAuxTitle(saSlot, orch, pk, st.resolveAuxCode);
-        wSub.textContent = (orch ? pk.orchTitle : auxSub(saSlot, pk)) + ' · ' + ctxSuf;
-        syncEffort(saSlot.levels, st.getEffortForAux(st.selectedAuxIndex, saSlot), '', pk, 'sel-aux-' + saSlot.id);
+        setTxt(wTitle, orch ? ap + ' · Orchestrator (' + saSlot.title + ' + 1H)' : fmtAuxTitle(saSlot, orch, pk, st.resolveAuxCode));
+        setTxt(wSub, (orch ? pk.orchTitle : auxSub(saSlot, pk)) + ' · ' + ctxSuf);
+        syncEffort(saSlot.levels, st.getEffortForAux(st.selectedAuxIndex, saSlot), '', pk);
         return;
       }
-      wTitle.textContent = pk.emptyTitle; wSub.textContent = pk.noModels; syncEffort([], '', '', pk, 'none');
+      setTxt(wTitle, pk.emptyTitle); setTxt(wSub, pk.noModels); syncEffort([], '', '', pk);
     }
 
-    function triggerEnterFx() {
-      if (curMotion !== 'ultra') return;
-      sa(rootEl, 'data-enter', '1');
-      trackTimer(function () { rootEl.removeAttribute('data-enter'); }, 260);
-    }
-
-    function triggerSelectFx(kind, targetId) {
-      if (curMotion === 'off' || curMotion === 'subtle') return;
-      swapFlip = !swapFlip; wellEl.classList.remove('is-swap-a'); wellEl.classList.remove('is-swap-b');
-      var swCls = swapFlip ? 'is-swap-a' : 'is-swap-b'; wellEl.classList.add(swCls);
-      trackTimer(function () { wellEl.classList.remove(swCls); }, 160);
-
-      var targetEl = kind === 'cell' ? cellByZ.get(targetId) : kind === 'aux' ? auxBtnByIdx.get(targetId) : null;
-      if (targetEl) {
-        targetEl.classList.remove('is-press'); targetEl.classList.add('is-press');
-        trackTimer(function () { targetEl.classList.remove('is-press'); }, 240);
-        if (curMotion === 'ultra') {
-          var rip = mkEl(doc, 'span', 'ag-pp2d-ripple'); sa(rip, 'aria-hidden', 'true');
-          targetEl.appendChild(rip); trackTimer(function () { sty.safeRemove(rip); }, 330);
-          if (kind === 'cell') {
-            targetEl.classList.remove('is-sheen'); targetEl.classList.add('is-sheen');
-            trackTimer(function () { targetEl.classList.remove('is-sheen'); }, 300);
-          }
-        }
-      }
-    }
-
+    var effects = rt.__agPeriodicSelectionEffects.create({
+      root: rt, el: rootEl, well: wellEl, getMotionTier: function () { return curMotion; },
+      resolveTarget: function (kind, id) { return kind === 'cell' ? cellByZ.get(id) : kind === 'aux' ? auxBtnByIdx.get(id) : null; },
+      createRipple: function () { var el = mkEl(doc, 'span', 'ag-pp2d-ripple'); sa(el, 'aria-hidden', 'true'); return el; },
+    });
     function stopFx() {
-      hideSpot(true); clearNear(); cancelCursorRaf();
-      fxTimers.forEach(function (id) { clrT(id); });
-      fxTimers.clear(); rootEl.removeAttribute('data-enter'); rootEl.removeAttribute('data-spot');
+      hideSpot(true); clearNear(); cancelCursorRaf(); cursorMotion.stop(); effects.stop();
+      rootEl.removeAttribute('data-enter'); rootEl.removeAttribute('data-spot');
+    }
+
+    function syncActiveAttrs(st) {
+      var actZ = st.hoveredZ !== null && st.availableByZ && st.availableByZ.has(st.hoveredZ) ? st.hoveredZ : (st.selectedAuxIndex === null && st.selectedZ !== null && st.availableByZ && st.availableByZ.has(st.selectedZ) ? st.selectedZ : null);
+      var actAux = Boolean((st.hoveredAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.hoveredAuxIndex] && st.effectiveAuxAll[st.hoveredAuxIndex].id !== 'orchestrator') || (st.hoveredZ === null && st.hoveredAuxIndex === null && st.selectedAuxIndex !== null));
+      if (actZ !== null) sa(rootEl, 'data-active-z', actZ); else if (rootEl.hasAttribute('data-active-z')) rootEl.removeAttribute('data-active-z');
+      if (actAux) sa(rootEl, 'data-active-kind', 'aux'); else if (rootEl.hasAttribute('data-active-kind')) rootEl.removeAttribute('data-active-kind');
+    }
+
+    function syncHover(hz, ha) {
+      if (!lastSt || !lastPk) return false;
+      lastSt.hoveredZ = hz; lastSt.hoveredAuxIndex = ha;
+      syncActiveAttrs(lastSt); syncWell(lastSt, lastPk);
+      return true;
     }
 
     function sync(st) {
       var pk = getI18nPack(st.lang), pf = st.profile || { id: 'obsidian-dark', theme: 'dark', accent: 'follow', corners: 'balanced', isMono: false };
+      lastSt = st; lastPk = pk;
       var nextM = st.motionTier || 'standard';
-      if (nextM !== curMotion) { curMotion = nextM; if (curMotion !== 'ultra') { hideSpot(true); clearNear(); rootEl.removeAttribute('data-enter'); } }
+      if (nextM !== curMotion) { cursorMotion.stop(); curMotion = nextM; if (curMotion !== 'ultra') { hideSpot(true); clearNear(); rootEl.removeAttribute('data-enter'); } }
       sa(rootEl, 'aria-label', pk.pickerAria); sa(rootEl, 'data-motion', curMotion);
       sa(rootEl, 'data-kit', pf.id); sa(rootEl, 'data-theme', pf.theme);
       sa(rootEl, 'data-accent', pf.accent || 'follow'); sa(rootEl, 'data-corners', pf.corners || 'balanced');
       sa(rootEl, 'data-mono', pf.isMono ? '1' : '0'); sa(rootEl, 'data-orch-latched', st.orchLatched ? '1' : '0');
       sa(rootEl, 'data-compact', st.compactTier || 'wide'); sa(rootEl, 'data-short-viewport', st.shortViewport ? '1' : '0');
-      var actZ = st.hoveredZ !== null && st.availableByZ && st.availableByZ.has(st.hoveredZ) ? st.hoveredZ : (st.selectedAuxIndex === null && st.selectedZ !== null && st.availableByZ && st.availableByZ.has(st.selectedZ) ? st.selectedZ : null);
-      var actAux = Boolean((st.hoveredAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.hoveredAuxIndex] && st.effectiveAuxAll[st.hoveredAuxIndex].id !== 'orchestrator') || (st.hoveredZ === null && st.hoveredAuxIndex === null && st.selectedAuxIndex !== null));
-      if (actZ !== null) sa(rootEl, 'data-active-z', actZ); else rootEl.removeAttribute('data-active-z');
-      if (actAux) sa(rootEl, 'data-active-kind', 'aux'); else rootEl.removeAttribute('data-active-kind');
-      sa(closeBtn, 'aria-label', pk.closeAria); closeBtn.title = pk.closeAria;
+      syncActiveAttrs(st);
+      sa(closeBtn, 'aria-label', pk.closeAria); if (closeBtn.title !== pk.closeAria) closeBtn.title = pk.closeAria;
       syncCells(st); syncAux(st, pk); syncWell(st, pk);
     }
 
     return {
       rootEl: rootEl, drawerEl: drawerEl, shellEl: shellEl, gridEl: gridEl, wellEl: wellEl, spotEl: spotEl, cellByZ: cellByZ,
-      sync: sync, setPrismReflect: setPrismReflect, triggerEnterFx: triggerEnterFx, triggerSelectFx: triggerSelectFx, stopFx: stopFx,
-      refreshCursor: function (syncNow) { shellRect = null; lastCurKey = ''; posCursor(actEffBtn, Boolean(syncNow)); },
-      destroy: function () { setPrismReflect(false); stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastCellsSig = ''; lastAuxSig = ''; lastEffSig = ''; lastCurKey = ''; },
+      sync: sync, syncHover: syncHover, setPrismReflect: setPrismReflect, triggerEnterFx: effects.enter, triggerSelectFx: effects.select, stopFx: stopFx,
+      refreshCursor: function (syncNow) {
+        shellRect = null; lastCurKey = ''; posCursor(actEffBtn, Boolean(syncNow));
+        if (!spotHideTm && rootEl.getAttribute('data-spot') === '1') queueSpot({ clientX: pendX, clientY: pendY });
+      },
+      destroy: function () { setPrismReflect(false); stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastSt = lastPk = null; lastCellsSig = ''; lastEffSig = ''; lastCurKey = ''; },
     };
   }
 

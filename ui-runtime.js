@@ -712,6 +712,7 @@ const crystalArrived = Boolean(cp && cp !== lastCrystalPrismCore);
 lastCrystalPrismCore = cp || null;
 lastAbsorbedSyncKey = key;
 for (const x of [tel, eff, th]) safe(() => x?.sync?.(cfg));
+// Refresh open model panels when Ch14 arrives.
 if (crystalArrived) syncMP(latestPrimaryModelInfo);
 safe(() => { if (hiMode !== 'off' && curLang !== 'zh-CN' && curLang !== 'tr') { dstr(hiInst); ra(de(), 'data-ag-prism-host-i18n'); } else if (isFn(hiInst?.setMode)) hiInst.setMode(hiMode === 'on' ? 'on' : hiMode === 'off' ? 'off' : 'auto'); });
 safe(() => (onOffMode('omniModule') === 'off' ? dstr(omni) : omni?.sync?.(cfg, meta)));
@@ -884,7 +885,9 @@ const ibC = chOf(ib);
 let stopIdx = -1;
 if (ibC) for (let i = 0, n = ibC.length; i < n; i++) if (ibC[i] === stop) { stopIdx = i; break; }
 for (let i = stopIdx - 1; i >= 0; i--) {
-const ch = ibC[i], qCard = ea && !low && !queuedAnchor ? findVisQueuedCard(ch, getLay(), m) : null;
+const ch = ibC[i];
+if (clHas(ch, 'hidden-if-empty') && ch.childNodes?.length === 0) { pq(ch, false); continue; }
+const qCard = ea && !low && !queuedAnchor ? findVisQueuedCard(ch, getLay(), m) : null;
 if (qCard) {
 queuedAnchor = qCard;
 if (getLay()) queuedRoofH = rd(qCard.offsetHeight || rc(qCard)?.height || 0);
@@ -1122,7 +1125,7 @@ const pPl = bc?.get(primaryCard), pO = readOpenPulseCardState();
 const pCov = !!(pO.o && (!pO.h || !pv || hasIn(pv, pO.h) || hasIn(primaryCard, pO.h)));
 const onCardRoof = !pPl?.qa, ttZ = onCardRoof && pPl?.ttZ ? pPl.ttZ : [0, 0, 0];
 hasTt = !!(mascotOn && onCardRoof && pPl?.tt);
-const mascotShouldPeek = cp.awA || pPl?.tko || pPl?.mo || ttZ[2] || pPl?.ops?.some(([, a, o]) => o && a !== A_TT) || pCov || ga(de(), 'data-ag-pp-open') === '1';
+const mascotShouldPeek = !!(cp.awA || pPl?.tko || pPl?.mo || ttZ[2] || pPl?.ops?.some(([, a, o]) => o && a !== A_TT) || pCov || (ga(de(), 'data-ag-pp-open') === '1' && !qs(D, '#ag-prism-periodic-picker-root[data-in-flow="1"]')));
 const activeInfoForCrab = getLightweightActiveInfo(primaryCard);
 queuedCrabAnchor = pPl?.qa || null;
 syncCrab(primaryCard, activeInfoForCrab, primaryModelInfo, mascotShouldPeek ? 'peek' : 'none', pPl?.qh || 0, ttZ[0], ttZ[1]);
@@ -1398,9 +1401,9 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
   const maxST = (v) => mx(0, (v.scrollHeight || 0) - (v.clientHeight || 0));
   const flushBlScr = (bus) => {
     const ws = [];
-    if (!destroyed) for (const [vp, [px, pt, pin]] of pendBlVps) if (!isDis(vp)) {
-      const nm = maxST(vp), dl = nm - px;
-      if (pin ? (vp.scrollTop || 0) < nm - 1 : dl > 0) ws.push([vp, pin ? nm : pt + dl]);
+    if (!destroyed) for (const [vp, pt] of pendBlVps) if (pt !== null && !isDis(vp)) {
+      const nm = maxST(vp), cur = vp.scrollTop || 0;
+      if (Math.abs(cur - pt) <= 1 && cur < nm - 1) ws.push([vp, nm]);
     }
     pendBlVps.clear();
     if (!ws.length) return;
@@ -1453,7 +1456,7 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
             targets.add(c);
             if (vp && !bleedEls.has(c) && !bleedVps.has(vp) && !pendBlVps.has(vp)) {
               const px = maxST(vp), pt = vp.scrollTop || 0;
-              bleedVps.set(vp, [px, pt, !!(scCtl.isConvEntryPinActive?.(vp)) || px - pt <= 140]);
+              bleedVps.set(vp, scCtl.isConvEntryPinActive?.(vp) || px - pt <= 1 ? pt : null);
             }
           }
         }
@@ -1464,9 +1467,11 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
     stampNoTheadTables(isInc ? roots : null);
     if (isFull) for (const e of bleedEls) if (!targets.has(e)) { ra(e, A_BL); bleedEls.delete(e); chg = true; }
     for (const e of targets) { if (ga(e, A_BL) !== '1') { sa(e, A_BL, '1'); chg = true; } bleedEls.add(e); }
+    // Only follow the bottom. History uses the host's native overflow anchoring.
     if (!bleedVps.size) return;
-    if (!chg) { for (const [vp, [px, pt, pin]] of bleedVps) if (pin && pt < px - 1) vp.scrollTop = px; return; }
-    for (const [vp, snap] of bleedVps) if (!pendBlVps.has(vp)) pendBlVps.set(vp, snap);
+    if (!chg) { for (const [vp, pt] of bleedVps) if (pt !== null) { const nm = maxST(vp); if (Math.abs((vp.scrollTop || 0) - pt) <= 1 && pt < nm - 1) vp.scrollTop = nm; } return; }
+    for (const [vp, pt] of bleedVps) if (pt !== null && !pendBlVps.has(vp)) pendBlVps.set(vp, pt);
+    if (!pendBlVps.size) return;
     const bus = getDomBus();
     if (isFn(bus?.measure)) bus.measure('bleed-scroll', () => flushBlScr(bus));
     else if (!blRaf && !(blRaf = rAF(() => { blRaf = 0; flushBlScr(null); }))) flushBlScr(null);
@@ -2327,6 +2332,7 @@ let pollTimer = null, coreTornDown = false;
 const teardownCore = () => {
 if (coreTornDown) return;
 coreTornDown = destroyed = true;
+safe(() => historyBuffer?.destroy()); historyBuffer = null;
 for (const e of wPd.values()) cT(e.t); wPd.clear();
 safe(() => { if (W[K_SR] === onWRes) { if (pWR) W[K_SR] = pWR; else delete W[K_SR]; } });
 actPane = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = null; latestPaneModelMap.clear(); lastCrystalPrismCore = null;
@@ -2368,7 +2374,7 @@ if (pollTimer !== null && activePollMs === nextMs) return;
 cPoll(); activePollMs = nextMs;
 pollTimer = setInterval(checkThemeAndHomeHealth, nextMs);
 };
-let lcStarted = false;
+let lcStarted = false, historyBuffer = null;
 const startLifecycle = () => {
 const root = de();
 if (destroyed || lcStarted || !root) return;
@@ -2376,6 +2382,7 @@ lcStarted = true;
 flattenMainStyleSheet();
 const domBus = getDomBus(), obsOpts = { childList: true, subtree: true, attributes: true, attributeFilter: ROOT_ATTR_FILTER };
 domBus?.attach?.(D, W);
+historyBuffer = gMod('__agPrismHistoryBuffer')?.create?.(D, W);
 if (isFn(domBus?.subscribe)) {
 rootObsHandle = mainObserver = { disconnect: domBus.subscribe('ui-runtime-root', onRootMutations, { doc: D, win: W, priority: 'high', observeOptions: obsOpts }), takeRecords: () => (isFn(domBus.discardMutations) ? domBus.discardMutations() : domBus.drainMutations?.()) };
 } else if (typeof MutationObserver === 'function') {

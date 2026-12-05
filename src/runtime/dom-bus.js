@@ -1,5 +1,7 @@
 // Obsidian Prism DOM 观察总线、三档调度器、零回流观察与双拍 Batcher
 (function (root, factory) {
+  // Release the previous bus before hot replacement overwrites its only handle.
+  try { root?.__agPrismDomBus?.dispose?.(); } catch {}
   const api = factory(root);
   const bind = (t) => { if (t) { t.__agPrismDomBus = t.__agDomBus = api; t.__agPrismPerfCaps = api.getPerfCaps; } };
   bind(root);
@@ -280,15 +282,16 @@
     }
 
     function flushBatch() {
-      bSched = false; bRaf = bTmr = 0;
       if (bFlush) return;
+      bSched = false; bRaf = bTmr = 0;
       bFlush = true;
       try {
         for (const q of [mQ, wQ]) { const ls = [...q.values()]; q.clear(); for (const f of ls) T(f); }
       } finally { bFlush = false; if (mQ.size || wQ.size) schedBatch(); }
     }
     function schedBatch() {
-      if (bSched) return;
+      // Writes enqueued by a read join this frame; only leftover work needs a new one.
+      if (bSched || bFlush) return;
       bSched = true;
       const raf = gFn('requestAnimationFrame');
       if (raf) bRaf = raf(flushBatch); else bTmr = setTimeout(flushBatch, 0);

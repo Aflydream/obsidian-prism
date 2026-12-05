@@ -143,22 +143,8 @@ function writeFileAtomicNoSymlinkSync(filePath, data, opts = null) {
         }
       }
     }
-    if (!renamed) {
-      if (IS_WIN && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(lastErr && lastErr.code)) {
-        if (isSymlinkPathSync(dir) || isSymlinkPathSync(resolved)) {
-          throw new Error(`Refusing symbolic link path: ${resolved}`);
-        }
-        if (checkExistingRegular && fs.existsSync(resolved)) {
-          assertSafeRegularFileSync(resolved, maxBytes);
-        }
-        fs.copyFileSync(tmpPath, resolved);
-        try {
-          fs.unlinkSync(tmpPath);
-        } catch {}
-      } else {
-        throw lastErr;
-      }
-    }
+    // Never copy over a live target: copyFile can truncate it before failing.
+    if (!renamed) throw lastErr;
     try {
       fs.chmodSync(resolved, mode);
     } catch {}

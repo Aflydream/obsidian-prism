@@ -84,6 +84,7 @@
         ov && setAttrIfChanged(ov, A_MO, '1');
         mOv = ov;
       } else {
+        if (!mOv && !h?.hasAttribute?.('data-ag-cs-model-menu')) return;
         ra(h, 'data-ag-cs-model-menu'); ra(mOv, A_MO); mOv = null;
         qa(docOf(), `[${A_MO}]`).forEach((e) => ra(e, A_MO));
       }
@@ -167,7 +168,7 @@
       if (pc) return pc.syncModelSelectorPanel(prim);
       const p = qs(docOf(), '[data-testid="model-selector-panel"]');
       syncModelMenuAttrs(p);
-      clearPanelRowGlyphs(p || docOf());
+      if (p) clearPanelRowGlyphs(p);
       if (p && (ga(getRootHtml(), 'data-ag-cs-effort-slider') === 'off' || opts?.getCfg?.()?.effortSliderModule === 'off')) qa(p, '[data-testid="orchestrator-effort-bar"]').forEach((b) => b.remove?.());
     };
 

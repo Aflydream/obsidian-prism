@@ -172,13 +172,15 @@
 
     const syncModelSelectorPanel = (prim) => {
       const p = qs(docOf(), '[data-testid="model-selector-panel"]'); syncModelMenuAttrs(p);
-      if (!p) { clearPanelRowGlyphs(); if (mPanel || mBar) teardownCrystalMount(); return; }
+      if (!p) { if (mPanel || mBar) teardownCrystalMount(); return; }
       if (mPanel && mPanel !== p) { teardownCrystalMount(); syncModelMenuAttrs(p); }
       clearPanelRowGlyphs(p);
       if (isEffortSliderOff()) { qa(p, '[data-testid="orchestrator-effort-bar"]').forEach((b) => b.remove?.()); stopCrystalOnPanel(p); return; }
       const isO = detectPanelIsOrchestrator(p, prim), isOT = isO && ga(p, 'data-ces-orch-tunable') === 'true', cs = qs(p, '.ces-ag-section');
       if (cs) { if (ga(cs, 'data-effort-slot') !== 'true') sa(cs, 'data-effort-slot', 'true'); qs(cs, '[role="separator"]') ? setAttrIfChanged(cs, 'data-has-sep', '1') : ha(cs, 'data-has-sep') && ra(cs, 'data-has-sep'); }
       const slot = cs || p;
+      // Normal models need only row decoration; allocate the crystal controls on demand.
+      if (!isO) { if (mBar || mInst) stopCrystalOnPanel(p); mPanel = p; return; }
       let bar = qs(p, '[data-testid="orchestrator-effort-bar"]');
       if (!bar) {
         bar = markNoTr(mk('div', 'ces-ag-effort-row ag-cs-orch-row'));

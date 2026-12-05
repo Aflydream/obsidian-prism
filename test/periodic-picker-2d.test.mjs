@@ -12,14 +12,19 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const PP_DIR = path.join(ROOT_DIR, 'vendor', 'periodic-picker');
 
 const NEW_SOURCE_FILES = [
+  path.join(PP_DIR, 'selection-effects.js'),
   path.join(PP_DIR, 'periodic-2d-style.js'),
   path.join(PP_DIR, 'periodic-2d-view.js'),
   path.join(PP_DIR, 'periodic-2d-sync.js'),
   path.join(PP_DIR, 'periodic-2d-picker.js'),
 ];
 const LOAD_ORDER_2D = [
+  path.join(PP_DIR, 'drawer-motion.js'),
+  path.join(PP_DIR, 'selection-effects.js'),
   path.join(PP_DIR, 'model-catalog.js'),
+  path.join(PP_DIR, 'host-model-context.js'),
   path.join(PP_DIR, 'host-bridge.js'),
+  path.join(PP_DIR, 'trigger-gesture.js'),
   path.join(PP_DIR, 'orch-live-badge.js'),
   path.join(PP_DIR, 'periodic-2d-style.js'),
   path.join(PP_DIR, 'periodic-2d-view.js'),
@@ -181,8 +186,8 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
           const list = el.className ? el.className.split(/\s+/) : [];
           if (!list.includes(c)) el.className = [...list, c].join(' ').trim();
         },
-        remove(c) {
-          el.className = (el.className || '').split(/\s+/).filter((x) => x && x !== c).join(' ');
+        remove(...classes) {
+          el.className = (el.className || '').split(/\s+/).filter((x) => x && !classes.includes(x)).join(' ');
         },
         contains(c) {
           return (el.className || '').split(/\s+/).includes(c);
@@ -390,6 +395,7 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     innerHeight: height,
     navigator: { language: lang },
     Event: MockEvent,
+    KeyboardEvent: MockEvent,
     MouseEvent: MockMouseEvent,
     PointerEvent: MockPointerEvent,
     localStorage: {
@@ -588,6 +594,116 @@ test('9-Locale I18N completeness: non-CJK 0 CJK chars, 0 standalone yue, legacy 
   }
 });
 
+test('open picker coalesces host changes and applies the last refresh after hydration cooldown', () => {
+  const sb = createDomSandbox();
+  const { host } = attachMockHost(sb.win, sb.triggerBtn);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  ctrl.open(sb.triggerBtn);
+  assert.equal(ctrl.getStatus().selectedZ, 6);
+  sb.advance(100);
+  host.selectedModel = { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high' };
+  sb.triggerBtn.textContent = host.selectedModel.label;
+  ctrl.onHostTriggerChanged();
+  sb.advance(100);
+  assert.equal(ctrl.getStatus().selectedZ, 6);
+  ctrl.onHostTriggerChanged();
+  sb.advance(1000);
+  assert.equal(ctrl.getStatus().selectedZ, 10, 'Last update must not be lost inside the cooldown');
+  ctrl.destroy();
+  assert.equal(sb.timers.size, 0);
+});
+
+test('holding an open native menu hands off to the picker without consuming its own Escape fallback', () => {
+  for (const fallback of [false, true]) {
+    const sb = createDomSandbox();
+    const { host } = attachMockHost(sb.win, sb.triggerBtn);
+    const menu = sb.doc.createElement('div');
+    menu.setAttribute('data-testid', 'model-selector-panel');
+    sb.doc.body.appendChild(menu);
+    sb.triggerBtn.setAttribute('aria-expanded', 'true');
+    let escapes = 0, setterCalls = 0;
+    menu.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') { escapes++; menu.remove(); }
+    });
+    host.setIsOpen = value => {
+      setterCalls++;
+      if (fallback) throw new Error('Host setter unavailable');
+      assert.equal(value, false);
+      menu.remove();
+    };
+    const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+    try {
+      sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      sb.advance(420);
+      assert.equal(ctrl.isOpen(), true, 'Menu dismissal must not close the newly opened drawer');
+      assert.equal(menu.isConnected, false, 'Fallback Escape must reach the host menu');
+      assert.equal(setterCalls, 1);
+      assert.equal(escapes, fallback ? 1 : 0, 'A working setter needs no synthetic key event');
+      const click = new sb.MouseEvent('click', { bubbles: true, button: 0 });
+      sb.triggerBtn.dispatchEvent(click);
+      assert.equal(click.defaultPrevented, true, 'Fallback must preserve trailing-click suppression');
+      assert.equal(ctrl.isOpen(), true);
+      sb.doc.dispatchDocEvent('keydown', { key: 'Escape', target: sb.doc.body });
+      assert.equal(ctrl.isOpen(), false, 'Real user Escape still closes the picker');
+    } finally { ctrl.destroy(); }
+    assert.equal(sb.timers.size, 0);
+    assert.equal(sb.rafs.size, 0);
+  }
+});
+
+test('rapid close and reopen clears transient selection effects without rebuilding the drawer', () => {
+  const sb = createDomSandbox();
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'ultra');
+  attachMockHost(sb.win, sb.triggerBtn);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  let rimSyncs = 0;
+  sb.win.__agPrismRimSync = () => { rimSyncs++; };
+  try {
+    ctrl.open(sb.triggerBtn);
+    const root = sb.doc.getElementById('ag-prism-periodic-picker-root');
+    root.querySelector('[data-z="1"]').dispatchEvent(new sb.MouseEvent('click', { bubbles: true }));
+    const effects = '.is-press,.is-sheen,.ag-pp2d-ripple,.is-swap-a,.is-swap-b';
+    assert.ok(root.querySelectorAll(effects).length > 0);
+    ctrl.close();
+    ctrl.open(sb.triggerBtn);
+    assert.equal(sb.doc.getElementById('ag-prism-periodic-picker-root'), root);
+    assert.equal(root.querySelectorAll(effects).length, 0);
+    sb.advance(500);
+    assert.equal(ctrl.isOpen(), true, 'An old close deadline must not remove the revived drawer');
+    ctrl.close();
+    const beforeRemoval = rimSyncs;
+    sb.advance(300);
+    assert.equal(rimSyncs, beforeRemoval + 1, 'Final drawer removal must refresh restored composer geometry');
+  } finally { ctrl.destroy(); }
+  assert.equal(sb.timers.size, 0);
+  assert.equal(sb.rafs.size, 0);
+});
+
+test('animation completion cannot revive a spotlight already fading after pointer leave', () => {
+  const sb = createDomSandbox();
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'ultra');
+  attachMockHost(sb.win, sb.triggerBtn);
+  const api = sb.win.__agPeriodic2dView, createView = api.createPeriodic2dView;
+  let view;
+  api.createPeriodic2dView = options => (view = createView(options));
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  try {
+    ctrl.open(sb.triggerBtn); sb.flushRaf();
+    const grid = view.gridEl, spot = view.spotEl;
+    grid.dispatchEvent(new sb.PointerEvent('pointermove', { clientX: 180, clientY: 700 }));
+    sb.flushRaf();
+    assert.equal(spot.style['--p2-spot-op'], '1');
+    grid.dispatchEvent(new sb.PointerEvent('pointerleave'));
+    sb.advance(50);
+    view.refreshCursor(); sb.flushRaf();
+    assert.equal(spot.style['--p2-spot-op'], '0', 'Settled geometry must not cancel the hide deadline');
+    sb.advance(200);
+    assert.equal(view.rootEl.hasAttribute('data-spot'), false);
+  } finally { ctrl.destroy(); }
+  assert.equal(sb.rafs.size, 0);
+  assert.equal(sb.timers.size, 0);
+});
+
 test('90-slot 118-element rendering, 4 themes x 5 accents, linear cursor rail, 0 WebGL2 / 0 AudioContext / 0 canvas', () => {
   const sb = createDomSandbox();
   attachMockHost(sb.win, sb.triggerBtn);
@@ -671,10 +787,13 @@ test('Never-show-missing-models rule: unavailable AUX/#0 ORCH hidden, missing Go
   assert.equal(rootEl.querySelector('[data-aux-id="gpt-oss"]'), null);
 
   /* Selecting AUX dims ALL Google crystals so only 1 highlight exists across entire picker */
+  auxBtns[0].focus();
   auxBtns[0].click();
   assert.equal(ctrl.isOpen(), true);
   assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell.is-selected').length, 0, 'All main crystals must dim when an AUX model is selected');
   assert.equal(rootEl.querySelector('[data-aux-id="claude-opus"]').classList.contains('is-selected'), true);
+  assert.equal(rootEl.querySelector('[data-aux-id="claude-opus"]'), auxBtns[0], 'Selection reuses the button, preserving press animation');
+  assert.equal(sb.doc.activeElement, auxBtns[0], 'Selection must preserve keyboard focus');
   ctrl.destroy();
 
   /* Empty host modelOptions must render 0 available elements and 0 fake/demo AUX models */
@@ -759,9 +878,81 @@ test('Click-to-switch keeps open, single-tier AUX gentle note, blind element eas
   ctrl.destroy();
 });
 
+test('short tap toggles the native menu on release without waiting for hold or replaying pointer events', () => {
+  const sb = createDomSandbox();
+  const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  let replayed = 0, suppressed = 0;
+  sb.triggerBtn.addEventListener('pointerdown', () => replayed++);
+  const bridge = sb.win.__agPeriodicHostBridge, suppress = bridge.suppressNativeTooltip;
+  bridge.suppressNativeTooltip = (...args) => { if (args[2]) suppressed++; return suppress(...args); };
+  const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
+  for (const target of [sb.triggerBtn, badge, badge.firstChild]) {
+  assert.ok(target, 'Exercise the label, badge, and nested badge text');
+  for (const duration of [0, 40, 100, 200, 419]) {
+    setIsOpenCalls.length = 0;
+    target.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+    sb.advance(duration);
+    assert.equal(setIsOpenCalls.length, 0, 'Press must not open the native menu before release');
+    target.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+    assert.deepEqual(setIsOpenCalls, [true], 'Release before 420ms must toggle immediately');
+    sb.advance(500);
+    assert.equal(ctrl.isOpen(), false, 'Cancelled hold must never open the periodic picker later');
+  }
+  }
+  assert.equal(replayed, 0, 'Host setter avoids a second synthetic pointer sequence');
+  assert.equal(suppressed, 3, 'Only presses reaching 320ms suppress tooltips');
+  sb.triggerBtn.setAttribute('aria-expanded', 'true');
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, button: 0 }));
+  assert.equal(setIsOpenCalls.at(-1), false, 'Second tap closes the native menu');
+  ctrl.destroy();
+});
+
+test('hovering models with matching effort tiers preserves rail nodes and pointer bursts defer geometry', () => {
+  const sb = createDomSandbox();
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'ultra');
+  attachMockHost(sb.win, sb.triggerBtn);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  ctrl.open(sb.triggerBtn);
+  sb.flushRaf();
+  const root = sb.doc.getElementById('ag-prism-periodic-picker-root');
+  const medium = root.querySelector('[data-ag-pp-effort="medium"]');
+  root.querySelector('[data-z="18"]').dispatchEvent(new sb.PointerEvent('pointerenter'));
+  assert.equal(root.querySelector('[data-ag-pp-effort="medium"]'), medium, 'Identical tiers keep the existing animated rail');
+  const shell = root.querySelector('.ag-pp2d-shell'), grid = root.querySelector('.ag-pp2d-grid');
+  let reads = 0;
+  const bounds = shell.getBoundingClientRect.bind(shell);
+  shell.getBoundingClientRect = () => { reads++; return bounds(); };
+  grid.dispatchEvent(new sb.PointerEvent('pointerenter', { clientX: 120, clientY: 120 }));
+  for (let i = 0; i < 1000; i++) grid.dispatchEvent(new sb.PointerEvent('pointermove', { clientX: 120 + i, clientY: 120 }));
+  assert.equal(reads, 0, 'Pointer handlers only record the newest coordinates');
+  sb.flushRaf();
+  assert.equal(reads, 1, 'One frame measures once for the entire pointer burst');
+  ctrl.destroy();
+});
+
+test('blur, scroll and hidden document cancel pending 2D holds without opening later', () => {
+  const sb = createDomSandbox();
+  attachMockHost(sb.win, sb.triggerBtn);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  for (const action of ['blur', 'scroll', 'visibilitychange']) {
+    sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    sb.advance(320);
+    if (action === 'blur') sb.dispatchWinEvent('blur');
+    else { sb.doc.hidden = action === 'visibilitychange'; sb.doc.dispatchDocEvent(action, { target: sb.doc }); }
+    assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null);
+    sb.advance(1000);
+    assert.equal(ctrl.isOpen(), false);
+    sb.doc.hidden = false;
+  }
+  ctrl.destroy();
+});
+
 test('Native click replay strictly dispatches Event instances (rejects plain objects), releasedInsideBtn drift tolerance, setIsOpen(true) fallback, silent collapse on composer click without eating keystrokes & 0-leak destroy', async () => {
   const sb = createDomSandbox({ lang: 'en' });
-  const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+  const { host, setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+  const nativeSetter = host.setIsOpen;
 
   /* Verify our mock dispatchEvent genuinely rejects plain objects like real Chromium */
   assert.throws(() => sb.triggerBtn.dispatchEvent({ type: 'click' }), TypeError);
@@ -769,7 +960,7 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
   /* Stub handoff via __agPeriodicPendingOpen */
   sb.win.__agPeriodicPendingOpen = {
     trigger: sb.triggerBtn,
-    pointerDownAt: sb.getNow() - 320,
+    pointerDownAt: sb.getNow() - 420,
     autoOpen: true,
     releasedEarly: false,
   };
@@ -824,6 +1015,8 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
   /* Short click on trigger text: dispatches real PointerEvent/MouseEvent instances + microtask setIsOpen(true) fallback */
   setIsOpenCalls.length = 0;
   const replayedEvents = [];
+  host.setIsOpen = null;
+  sb.triggerBtn.addEventListener('click', () => { host.setIsOpen = nativeSetter; });
   for (const evType of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     sb.triggerBtn.addEventListener(evType, (e) => { replayedEvents.push(e); });
   }
@@ -842,6 +1035,7 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
 
   /* Slight pointer drift (>12px) still replays when released inside triggerBtn (releasedInsideBtn tolerance) */
   replayedEvents.length = 0;
+  host.setIsOpen = null;
   setIsOpenCalls.length = 0;
   sb.triggerBtn.setAttribute('aria-expanded', 'true'); /* Simulate native menu already open -> no spurious setIsOpen(true) */
   sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 120, clientY: 690 }));
@@ -853,13 +1047,20 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
   assert.deepEqual(setIsOpenCalls, [], 'When native menu was already open (wasNativeMenuOpen), must not force setIsOpen(true)');
   sb.triggerBtn.removeAttribute('aria-expanded');
 
-  /* Long press 420ms spawns hold ring at 110ms and opens at 420ms */
+  /* Long press 420ms spawns hold ring at 320ms and opens at 420ms */
   sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 140, clientY: 690 }));
-  sb.advance(140);
-  assert.ok(sb.doc.querySelector('.ag-pp-hold-ring'), 'Hold ring must appear after 110ms');
   sb.advance(300);
+  assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null, 'Normal taps must have no partial hold feedback');
+  sb.advance(20);
+  assert.ok(sb.doc.querySelector('.ag-pp-hold-ring'), 'Hold feedback starts at 320ms');
+  assert.equal(sb.doc.querySelector('.ag-pp-hold-ring').parentNode, sb.triggerBtn, 'Hold ring must inherit the button press transform instead of freezing viewport coordinates');
+  sb.advance(100);
   assert.equal(ctrl.isOpen(), true, 'Long press 420ms must open 2D picker');
-  assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null, 'Hold ring must clean up upon open');
+  const completedRing = sb.doc.querySelector('.ag-pp-hold-ring');
+  assert.ok(completedRing, 'The completed stroke remains briefly for a visible handoff');
+  assert.equal(completedRing.querySelectorAll('rect')[1].getAttribute('stroke-dashoffset'), '0');
+  sb.advance(145);
+  assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null, 'Completed feedback must clean up after its fade');
   sb.doc.dispatchDocEvent('pointerup', { button: 0, target: sb.triggerBtn });
 
   /* Round lock guard auto-closes when trigger becomes disabled */
@@ -1040,7 +1241,7 @@ test('Cold-start zero-prewarm first click on trigger text: mid-click handoff nev
     await Promise.resolve();
 
     assert.equal(ctrl.isOpen(), false, 'Cold-start short click must never open 2D picker');
-    assert.equal(replayedTypes.includes('click'), true, '85ms fallback must replay real click Event when native menu did not open');
+    assert.deepEqual(replayedTypes, [], 'Cold-start recovery uses the host setter without replaying input');
     assert.deepEqual(setIsOpenCalls, [true], 'Must invoke setIsOpen(true) fallback to guarantee native dropdown + effort slider opens');
     ctrl.destroy();
   }
@@ -1417,5 +1618,45 @@ test('effortMemory="off" via data-ag-cs-effort-memory blocks ag.prism.effortMemo
     assert.ok(commits.length >= 1, 'Model switch must still commit normally when effortMemory is off');
   } finally {
     ctrl.destroy();
+  }
+});
+
+test('open picker follows container resize without window resize and releases both observer paths', () => {
+  for (const sharedBus of [false, true]) {
+    const sb = createDomSandbox({ width: 1000 });
+    attachMockHost(sb.win, sb.triggerBtn);
+    const watchers = new Map();
+    if (sharedBus) {
+      sb.win.__agDomBus = { observeSize(el, cb) { watchers.set(el, cb); return () => watchers.delete(el); } };
+    } else {
+      sb.win.ResizeObserver = class {
+        constructor(cb) { this.cb = cb; }
+        observe(el) { this.el = el; watchers.set(el, this.cb); }
+        disconnect() { watchers.delete(this.el); }
+      };
+    }
+    sb.convView.clientWidth = 800;
+    const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+    try {
+      ctrl.open(sb.triggerBtn);
+      sb.flushRaf();
+      const root = sb.doc.getElementById('ag-prism-periodic-picker-root');
+      assert.equal(root.getAttribute('data-compact'), 'wide');
+      assert.equal(watchers.size, 1);
+      const [host, notify] = [...watchers][0];
+      host.clientWidth = 400;
+      for (let i = 0; i < 10; i++) notify();
+      assert.equal(sb.rafs.size, 1);
+      sb.flushRaf();
+      assert.equal(root.getAttribute('data-compact'), 'xs');
+      notify();
+      assert.equal(sb.rafs.size, 0, 'Height-only notifications must not trigger a layout feedback loop');
+      ctrl.close();
+      assert.equal(watchers.size, 0);
+      ctrl.open(sb.triggerBtn);
+      assert.equal(watchers.size, 1);
+    } finally { ctrl.destroy(); }
+    assert.equal(watchers.size, 0);
+    assert.equal(sb.rafs.size, 0);
   }
 });

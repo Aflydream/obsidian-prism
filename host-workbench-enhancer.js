@@ -1,5 +1,3 @@
-// Host Workbench Enhancer (host-workbench-enhancer.js)
-
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
@@ -189,12 +187,14 @@
   function createHostEnhancerController(options = {}) {
     const doc = options.doc || (typeof document !== 'undefined' ? document : null);
     const win = options.win || (typeof window !== 'undefined' ? window : null);
+    const styleIndex = G.__agPrismHostStyleIndex?.create(doc);
     const optFn = (k, d) => (typeof options[k] === 'function' ? options[k] : d);
     const getLang = optFn('getLang', () => {
       const raw = doc?.documentElement?.getAttribute?.('data-ag-cs-lang');
       return normEnhLang((raw && raw !== 'auto' ? raw : '') || win?.navigator?.language || 'en');
     });
     const getConfig = optFn('getConfig', () => ({}));
+    const sidebarMotion = G.__agPrismSidebarMotion?.create(doc, win, getConfig);
     const extIsDestroyed = optFn('isDestroyed', () => false);
     const extIsConvRunning = optFn('isConvRunning', null);
     const mut = optFn('runGuardedMut', (fn) => fn());
@@ -220,7 +220,6 @@
     let localDestroyed = false;
     const isDead = () => localDestroyed || extIsDestroyed();
 
-    // ── Internal State & Cleanups ──────────────────────────────────────────
     let cachedAttrKey = '';
     let cachedThemeSample = null;
     let lastSyncedLang = '';
@@ -272,7 +271,6 @@
     let deferredThemeTimer = null;
     const sonarTimers = new Set();
 
-    // Dedicated timer/rAF sets for non-Diff animations (strictly decoupled from Channel 6 Inline Diff)
     const nonDiffAnimTimers = new Set();
     const ovSecAnimRafs = new Set();
     let scrollGlideRaf = 0, scrollGlideCleanup = null, lastAmbientSyncAt = 0, ambientThrottleTimer = 0;
@@ -375,7 +373,7 @@
       return qs(findPrimaryConvView(startEl), S_VP) || qs(doc, S_VP);
     }
 
-    // ── 1. Sidecar (`plugin://*`) 4-Theme PostMessage Bridge ───────────────
+    // Sidecar theme bridge.
     function readRootAttrKey() {
       const html = doc?.documentElement;
       if (!html) return '';
@@ -567,7 +565,7 @@
       flushThemeChangeNow(force);
     }
 
-    // ── 2. Code Block Sticky Header & Manual Fold (>= 48 Lines) ────────────
+    // Code folding and sticky headers.
     function resolveCodeCardParts(pre) {
       if (!isElementLike(pre)) return null;
       const card = pre.firstElementChild;
@@ -1220,6 +1218,8 @@ const cfg = getConfig() || {};
 if (cfg.scrollBottomMotion === 'instant' || isReducedMotionNow()) return false;
 const vp = findLocalScrollViewport(btnEl);
 if (!vp) return false;
+// Historical slices need the native click to reattach the latest messages.
+if (qs(vp, '[data-testid="detached-window-spacer"]')) { cancelScrollGlide(); return false; }
 const maxS = Math.max(0, (vp.scrollHeight || 0) - (vp.clientHeight || 0)), start = vp.scrollTop || 0, dist = maxS - start;
 if (dist <= 24 || !win.requestAnimationFrame) { vp.scrollTop = maxS; return true; }
 cancelScrollGlide();
@@ -1486,7 +1486,6 @@ if (win?.addEventListener) {
 win.addEventListener('click', onDocClickCapture, true);
 win.addEventListener('keydown', onWinKeyDown);
 }
-// ── Public Lifecycle API ───────────────────────────────────────────────
 function sync(flags = null) {
 if (isDead()) return;
 const hasFlags = !!(flags && typeof flags === 'object');
@@ -1513,6 +1512,8 @@ if (langChanged) { refreshCodeFoldLabels(); refreshOutlineLocaleTexts(); }
 function destroy() {
 if (localDestroyed) return;
 localDestroyed = true;
+styleIndex?.destroy();
+sidebarMotion?.destroy();
 cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide();
 foldFeedbackTimer = cTO(foldFeedbackTimer);
 deferredThemeTimer = cTO(deferredThemeTimer);
@@ -1559,6 +1560,7 @@ runFastScrollToBottom,
 syncSidebarOverflowTools,
 getDebugState: () => ({
 ...stats,
+...styleIndex?.getStats(),
 inlineDiffToggleCount: win?.__agPrismInlineDiff?.getDebugState?.()?.inlineDiffToggleCount ?? 0,
 outlineOpen,
 lastCascadeId,

@@ -94,7 +94,7 @@
     const transientTimers = new Set();
 
     // 会话进入贴底窗口状态（1400ms 覆盖工作详情与宽表格展开）
-    const ENTRY_PIN_MS = 1400, ENTRY_PIN_NEAR_PX = 140;
+    const ENTRY_PIN_MS = 1400;
     let pinVp = null, lastPinVp = null, pinRo = null, pinTimer = 0, pinRaf = 0, pinDeadline = 0, pinDetach = null, pinAborted = false;
 
     const heroState = {
@@ -420,7 +420,7 @@
 
     const clearWorkedForAutoUnfoldAttrs = () => { const d = docOf(); raAll(d, A_AU); raAll(d, A_OO); };
 
-    // 批量展开工具组并保护滚动：先读后写、防焦点抢滚 blur、同步+rAF 贴底或上方展开 delta 补偿
+    // Preserve bottom following; native overflow anchoring owns history positions.
     const clickGroupWithScrollSync = (buttons) => {
       if (!buttons?.length) return;
       const d = docOf(), prevActive = d?.activeElement || null, validBtns = [], snaps = new Map();
@@ -432,11 +432,9 @@
         let snap = snaps.get(vp);
         if (!snap) {
           const prevMax = vpMaxScrollTop(vp), prevTop = vp.scrollTop || 0;
-          snap = { prevMax, prevTop, pin: isConvEntryPinActive(vp) || prevMax - prevTop <= ENTRY_PIN_NEAR_PX, vr: rectOf(vp), above: 0, doneDelta: 0 };
+          snap = { top: prevTop, pin: isConvEntryPinActive(vp) || prevMax - prevTop <= 1 };
           snaps.set(vp, snap);
         }
-        const br = rectOf(btn);
-        if (snap.vr?.height > 0 && br && br.top < snap.vr.top + snap.vr.height * 0.45) snap.above++;
       }
       if (!validBtns.length) return;
       for (const btn of validBtns) T(() => btn.click());
@@ -448,18 +446,16 @@
         const writes = [];
         for (const [vp, s] of snaps) {
           if (!isConn(vp)) continue;
-          const nextMax = vpMaxScrollTop(vp), curTop = vp.scrollTop || 0, delta = nextMax - s.prevMax;
-          if (s.pin && !(pinAborted && lastPinVp === vp)) {
-            if (curTop < nextMax - 1) writes.push([vp, nextMax, true, null, 0]);
-            else if (isConvEntryPinActive(vp)) writes.push([vp, null, true, null, 0]);
-          } else if (delta > s.doneDelta && s.above > 0) {
-            writes.push([vp, s.prevTop + delta, false, s, delta]);
-          }
+          if (!s.pin || (pinAborted && lastPinVp === vp)) continue;
+          const curTop = vp.scrollTop || 0;
+          // A gesture or native anchor moved it after the snapshot: yield ownership.
+          if (M.abs(curTop - s.top) > 1) { snaps.delete(vp); continue; }
+          writes.push([vp, vpMaxScrollTop(vp), s]);
         }
-        for (const [vp, nextTop, extend, snapRef, nextDelta] of writes) {
-          if (nextTop !== null) vp.scrollTop = nextTop;
-          if (snapRef) snapRef.doneDelta = nextDelta;
-          if (extend && isConvEntryPinActive(vp)) armPinQuietClose(260);
+        for (const [vp, nextTop, snap] of writes) {
+          if (nextTop - snap.top > 1) vp.scrollTop = nextTop;
+          snap.top = nextTop;
+          if (isConvEntryPinActive(vp)) armPinQuietClose(260);
         }
       };
       syncScroll();
@@ -854,12 +850,13 @@ states.push([r, run]);
           T(() => motionEngine?.glideIndicator?.(pill, fromRect, cs, { durationMs: 240, stiffness: 390, damping: 32, mass: 0.9 }));
           scheduleTransient(() => pill.remove(), 260);
           if (canGpuMotion()) {
-            const dy = dir === 'down' ? -28 : 28, hs = [];
+            const dy = dir === 'down' ? -28 : 28;
             for (const vp of targets) {
               const p = peOf(vp), w = p && ga(p, 'data-ag-cs-vp-wrap') === '1' ? p : vp;
-              hs.push(trackA(wa(w, [kf(0, dy, 1, .92), K1], 240, SP, 'backwards')));
+              trackA(wa(w, [kf(0, dy, 1, .92), K1], 240, SP, 'backwards'));
             }
-            deferPlay(hs, swapAnims);
+            // Existing conversation layers can start immediately on the compositor.
+            // Pausing here adds a blank frame whenever the main thread is busy.
           }
         }
         if (isMotionUltra()) {

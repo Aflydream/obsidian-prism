@@ -42,9 +42,9 @@ const { createWallpaperChannelBuilders } = require('./builders-wallpaper.cjs');
 
 const PERIODIC_PICKER_ALL_GLOBALS_STR =
   '__agPrismPeriodicPicker,__agPrismPeriodicPickerFactory,__prismPickerMode,' +
-  '__agPeriodic2dStyle,__agPeriodic2dView,__agPeriodic2dPicker,__agPeriodicI18n9Loc,' +
+  '__agPeriodicSelectionEffects,__agPeriodicDrawerMotion,__agPeriodic2dStyle,__agPeriodic2dView,__agPeriodic2dPicker,__agPeriodicI18n9Loc,' +
   '__agPrismKeyboard3D,__agPrismPeriodicKeyboard3D,__agPrismOledScreen,__agPrismGrainAssets,' +
-  '__agPeriodicAudioFx,__agPeriodicModelCatalog,__agPeriodicHostBridge,__agPeriodicOrchLiveBadge,__agPeriodicBentoUi,' +
+  '__agPeriodicAudioFx,__agPeriodicModelCatalog,__agPeriodicHostModelContext,__agPeriodicHostBridge,__agPeriodicTriggerGesture,__agPeriodicOrchLiveBadge,__agPeriodicBentoUi,' +
   '__agPeriodicPbrGrainAssets,__agPeriodicOledScreen,__agPeriodicKeyboard3D';
 
 const PERIODIC_3D_ONLY_FILES = Object.freeze(

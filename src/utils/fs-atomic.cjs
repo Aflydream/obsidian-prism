@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const fsSafe = require('./fs-safe.cjs');
 const { execFile } = require('node:child_process');
 
 function execGit(args, cwd, timeoutMs = 12000, extraConfigs = []) {
@@ -76,67 +77,7 @@ function assertNotSymlinkSync(targetPath, label = 'path') {
 }
 
 function writeFileAtomicSync(targetPath, content, { mode = 0o600 } = {}) {
-  const resolvedTarget = path.resolve(targetPath);
-  const dir = path.dirname(resolvedTarget);
-  const dirStat = assertNotSymlinkSync(dir, 'target directory');
-  if (dirStat && !dirStat.isDirectory()) {
-    throw new Error(`Target parent is not a directory: ${dir}`);
-  }
-  assertNotSymlinkSync(resolvedTarget, 'target file');
-
-  const base = path.basename(resolvedTarget);
-  const tmpName = `.${base}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  const tmpPath = path.join(dir, tmpName);
-  let fd = null;
-  try {
-    fd = fs.openSync(tmpPath, 'wx', mode);
-    fs.writeFileSync(fd, content, 'utf8');
-    try { fs.fsyncSync(fd); } catch {}
-    fs.closeSync(fd);
-    fd = null;
-    try { fs.chmodSync(tmpPath, mode); } catch {}
-  } catch (err) {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch {}
-    }
-    try { fs.unlinkSync(tmpPath); } catch {}
-    throw err;
-  }
-
-  try {
-    assertNotSymlinkSync(dir, 'target directory');
-    assertNotSymlinkSync(resolvedTarget, 'target file');
-    let renamed = false;
-    let lastErr = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        fs.renameSync(tmpPath, resolvedTarget);
-        renamed = true;
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(err?.code)) {
-          throw err;
-        }
-      }
-    }
-    if (!renamed) {
-      // Windows 兼容回退：句柄短暂占用导致 renameSync 失败时先复核非符号链接再覆盖目标并清理临时文件
-      if (process.platform === 'win32' && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(lastErr?.code)) {
-        assertNotSymlinkSync(dir, 'target directory');
-        assertNotSymlinkSync(resolvedTarget, 'target file');
-        fs.copyFileSync(tmpPath, resolvedTarget);
-        try { fs.unlinkSync(tmpPath); } catch {}
-      } else {
-        throw lastErr;
-      }
-    }
-    assertNotSymlinkSync(resolvedTarget, 'target file');
-    try { fs.chmodSync(resolvedTarget, mode); } catch {}
-  } catch (err) {
-    try { fs.unlinkSync(tmpPath); } catch {}
-    throw err;
-  }
+  return fsSafe.writeFileAtomicNoSymlinkSync(targetPath, content, { mode, checkExistingRegular: false });
 }
 
 async function assertNotSymlinkAsync(targetPath, label = 'path') {
@@ -221,18 +162,7 @@ async function writeFileAtomicAsync(targetPath, content, { mode = 0o600, shouldA
       }
     }
     if (!renamed) {
-      if (process.platform === 'win32' && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(lastErr?.code)) {
-        await assertNotSymlinkAsync(dir, 'target directory');
-        await assertNotSymlinkAsync(resolvedTarget, 'target file');
-        if (aborted()) {
-          try { await fs.promises.unlink(tmpPath); } catch {}
-          return false;
-        }
-        await fs.promises.copyFile(tmpPath, resolvedTarget);
-        try { await fs.promises.unlink(tmpPath); } catch {}
-      } else {
-        throw lastErr;
-      }
+      throw lastErr;
     }
     await assertNotSymlinkAsync(resolvedTarget, 'target file');
     try { await fs.promises.chmod(resolvedTarget, mode); } catch {}

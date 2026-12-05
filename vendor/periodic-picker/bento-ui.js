@@ -647,7 +647,8 @@
       '.ag-pp-hud-reset-btn[data-rotated="0"]:hover{opacity:0.92;color:var(--pp-hud-hover-fg);}',
       '.ag-pp-hud-reset-btn:active{transform:translateY(0.5px) scale(0.96);}',
       '.ag-pp-hud-reset-btn[data-rotated="1"]{opacity:1;color:var(--pp-hud-fg);background:var(--pp-reset-active-bg);border-color:var(--pp-reset-active-ring);box-shadow:var(--pp-reset-active-shadow);}',
-      '.ag-pp-hold-ring{position:fixed;pointer-events:none;z-index:2147483645;box-sizing:border-box;}',
+      ':where([data-testid="model-selector-trigger"],[data-ag-pp-trigger="1"],button[aria-label^="Select model"]){position:relative;}',
+      '.ag-pp-hold-ring{position:absolute;inset:0;pointer-events:none;z-index:2;box-sizing:border-box;}',
       '.ag-pp-hold-ring svg{display:block;width:100%;height:100%;overflow:visible;}',
       '.ag-pp-mini-keycap{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:0.5px;height:16px;padding:0 5px;margin:0;border-radius:4px;box-sizing:border-box;flex:0 0 auto;background:var(--mk-bg,rgba(255,255,255,0.045));color:var(--mk-fg,var(--secondary-foreground,#C8D0DF));border:1px solid var(--mk-border,rgba(218,228,255,0.19));box-shadow:none;font-family:var(--ag-cs-mono-stack,"JetBrains Mono","Google Sans Code","SF Mono","Cascadia Code",Consolas,ui-monospace,monospace);font-size:9.5px;font-weight:600;line-height:1;vertical-align:middle;pointer-events:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums;letter-spacing:0.015em;}',
       '.ag-pp-mk-z{position:relative;font-size:9.5px;font-weight:600;line-height:1;letter-spacing:0.01em;}',
@@ -1046,57 +1047,13 @@
     }
 
     function spawnHoldRing(doc, rt, btn, reqRaf, holdOpenDelayMs, holdRingDelayMs) {
-      if (!doc || !doc.body || !btn || typeof btn.getBoundingClientRect !== 'function') return null;
-      var rect = btn.getBoundingClientRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-      var spec = resolveHoldRingStops(resolvePrismThemeProfile(doc, rt));
-      var pad = 2, w = Math.round(rect.width + 4), h = Math.round(rect.height + 4);
-      var rw = Math.max(2, w - 2), rh = Math.max(2, h - 2), maxR = Math.min(rw, rh) / 2, r = maxR;
-      try {
-        if (rt && typeof rt.getComputedStyle === 'function') {
-          var pr = parseFloat((rt.getComputedStyle(btn) || {}).borderRadius);
-          if (Number.isFinite(pr) && pr >= 0) r = Math.min(maxR, pr + pad - 1);
-        }
-      } catch (e) {}
-      var rs = r.toFixed(2), wrap = markPeriodicOwnedRoot(mkEl(doc, 'div', 'ag-pp-hold-ring'));
-      setStyleVar(wrap, 'left', Math.round(rect.left - pad) + 'px'); setStyleVar(wrap, 'top', Math.round(rect.top - pad) + 'px');
-      setStyleVar(wrap, 'width', w + 'px'); setStyleVar(wrap, 'height', h + 'px');
-      var svg = mkSvg(doc, 'svg', { viewBox: '0 0 ' + w + ' ' + h, fill: 'none', 'aria-hidden': 'true' }), defs = mkSvg(doc, 'defs');
-      var grad = mkSvg(doc, 'linearGradient', { id: 'ag-pp-ring-grad', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
-      for (var i = 0; i < spec.stops.length; i += 1) grad.appendChild(mkSvg(doc, 'stop', { offset: spec.stops[i][0], 'stop-color': spec.stops[i][1] }));
-      defs.appendChild(grad); svg.appendChild(defs);
-      svg.appendChild(mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rs, ry: rs, stroke: spec.track, 'stroke-width': '0.9' }));
-      var prog = mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rs, ry: rs, pathLength: '1', stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round', 'stroke-dasharray': '1' });
-      svg.appendChild(prog); wrap.appendChild(svg); doc.body.appendChild(wrap);
-      var stopped = false, anim = null, cRaf = rt && typeof rt.cancelAnimationFrame === 'function' ? rt.cancelAnimationFrame.bind(rt) : null;
-      var hdl = {
-        el: wrap, raf: 0, anim: null,
-        stop: function () {
-          stopped = true;
-          if (anim) { try { if (typeof anim.cancel === 'function') anim.cancel(); } catch (e2) {} anim = hdl.anim = null; }
-          if (hdl.raf && cRaf) cRaf(hdl.raf);
-          hdl.raf = 0;
-        },
-        remove: function () { hdl.stop(); safeRemove(wrap); },
-      };
-      if (isReducedMotion(doc, rt)) { prog.setAttribute('stroke-dashoffset', '0'); prog.setAttribute('opacity', '0.78'); return hdl; }
-      prog.setAttribute('stroke-dashoffset', '1');
-      var rem = Math.max(80, (Number(holdOpenDelayMs) || 420) - (Number(holdRingDelayMs) || 110));
-      if (typeof prog.animate === 'function') {
-        try { anim = prog.animate([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], { duration: rem, easing: 'linear', fill: 'forwards' }); } catch (e3) { anim = null; }
-        if (anim) { hdl.anim = anim; return hdl; }
-      }
-      var now = function () { return rt && rt.performance && typeof rt.performance.now === 'function' ? rt.performance.now() : Date.now(); };
-      var t0 = now();
-      var step = function () {
-        hdl.raf = 0;
-        if (stopped || (doc && doc.hidden) || wrap.isConnected === false) return;
-        var p = Math.max(0, Math.min(1, (now() - t0) / rem));
-        prog.setAttribute('stroke-dashoffset', p >= 1 ? '0' : (1 - p).toFixed(4));
-        if (p < 1 && reqRaf) hdl.raf = reqRaf(step);
-      };
-      if (reqRaf) hdl.raf = reqRaf(step); else prog.setAttribute('stroke-dashoffset', '0');
-      return hdl;
+      var gesture = (rt && rt.__agPeriodicTriggerGesture) || (typeof globalThis === 'object' && globalThis.__agPeriodicTriggerGesture);
+      if (!gesture && typeof require === 'function') gesture = require('./trigger-gesture.js');
+      return gesture.createHoldRing({
+        doc: doc, root: rt, button: btn, colors: resolveHoldRingStops(resolvePrismThemeProfile(doc, rt)),
+        markOwned: markPeriodicOwnedRoot, requestFrame: reqRaf,
+        duration: holdRingDelayMs === 0 ? holdOpenDelayMs : (Number(holdOpenDelayMs) || gesture.OPEN_MS) - (Number(holdRingDelayMs) || gesture.FEEDBACK_MS),
+      });
     }
 
     /* ── Deskmat Topographic Silkscreen & Studio Floor Rig ──────────────────── */

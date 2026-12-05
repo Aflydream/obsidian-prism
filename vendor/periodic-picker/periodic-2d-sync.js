@@ -12,8 +12,6 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
-  var MENU_SEL = '[data-testid="model-selector-panel"],[role="menu"],[data-radix-popper-content-wrapper],[data-radix-menu-content]';
-
   function isFn(v) { return typeof v === 'function'; }
   function normTarget(n) { return n && n.nodeType === 3 ? n.parentNode : n; }
   function stopEv(ev) {
@@ -55,42 +53,6 @@
     return chk(ev && ev.target) || Boolean(docRef && chk(docRef.activeElement));
   }
 
-  function mkSynthEvent(doc, rt, kind, type, init) {
-    var w = (doc && doc.defaultView) || rt || (typeof globalThis !== 'undefined' ? globalThis : null);
-    var Ctor = (kind === 'pointer' && w && isFn(w.PointerEvent) && w.PointerEvent) || (w && isFn(w.MouseEvent) && w.MouseEvent) || (w && isFn(w.Event) && w.Event) || null;
-    if (Ctor) { try { return new Ctor(type, init); } catch (e) {} }
-    return Object.assign({
-      type: type, bubbles: true, cancelable: true, composed: true, defaultPrevented: false, propagationStopped: false, immediatePropagationStopped: false,
-      preventDefault: function () { this.defaultPrevented = true; },
-      stopPropagation: function () { this.propagationStopped = true; },
-      stopImmediatePropagation: function () { this.immediatePropagationStopped = true; this.propagationStopped = true; },
-    }, init);
-  }
-
-  function isNativeMenuOpen(docRef, btn, ownRoot) {
-    try {
-      if (btn && isFn(btn.getAttribute)) {
-        if (btn.getAttribute('aria-expanded') === 'true' || btn.getAttribute('data-state') === 'open') return true;
-        var pop = btn.getAttribute('data-popup-open');
-        if (pop !== null && pop !== 'false') return true;
-      }
-      if (docRef && isFn(docRef.querySelectorAll)) {
-        var ms = docRef.querySelectorAll(MENU_SEL);
-        for (var i = 0; i < ms.length; i += 1) {
-          var m = ms[i];
-          if (!m || (ownRoot && isIn(ownRoot, m))) continue;
-          if (isFn(m.getAttribute) && (m.getAttribute('data-state') === 'closed' || m.getAttribute('aria-hidden') === 'true' || (m.hasAttribute && m.hasAttribute('hidden')))) continue;
-          if (isFn(m.getBoundingClientRect)) {
-            var r = m.getBoundingClientRect();
-            if (r && r.width === 0 && r.height === 0 && !(m.textContent && String(m.textContent).trim())) continue;
-          }
-          return true;
-        }
-      }
-    } catch (e) {}
-    return false;
-  }
-
   function resolveHost(doc, br, trig) {
     try {
       var eff = (trig && isConn(doc, trig) ? trig : null) || br.findFallbackModelTrigger(doc, trig);
@@ -112,81 +74,13 @@
   }
 
   function spawnHoldRing(doc, rt, sty, btn, reqRaf, holdOpenDelayMs, holdRingDelayMs) {
-    if (!doc || !doc.body || !btn || !isFn(btn.getBoundingClientRect)) return null;
-    var rect = btn.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-    var spec = resolveHoldRingStops(sty.resolvePrismThemeProfile(doc, rt));
-    var pad = 2, w = Math.round(rect.width + pad * 2), h = Math.round(rect.height + pad * 2);
-    var rw = Math.max(2, w - 2), rh = Math.max(2, h - 2), maxR = Math.min(rw, rh) / 2, r = maxR;
-    try {
-      if (rt && isFn(rt.getComputedStyle)) {
-        var parsedR = parseFloat((rt.getComputedStyle(btn) || {}).borderRadius);
-        if (Number.isFinite(parsedR) && parsedR >= 0) r = Math.min(maxR, parsedR + pad - 1);
-      }
-    } catch (e) {}
-    var rStr = r.toFixed(2);
-    var wrap = sty.markPeriodicOwnedRoot(sty.mkEl(doc, 'div', 'ag-pp-hold-ring'));
-    sty.setStyleVar(wrap, 'left', Math.round(rect.left - pad) + 'px');
-    sty.setStyleVar(wrap, 'top', Math.round(rect.top - pad) + 'px');
-    sty.setStyleVar(wrap, 'width', w + 'px');
-    sty.setStyleVar(wrap, 'height', h + 'px');
-    var svg = sty.mkSvg(doc, 'svg', { viewBox: '0 0 ' + w + ' ' + h, fill: 'none', 'aria-hidden': 'true' }), defs = sty.mkSvg(doc, 'defs');
-    var grad = sty.mkSvg(doc, 'linearGradient', { id: 'ag-pp-ring-grad', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
-    for (var i = 0; i < spec.stops.length; i += 1) grad.appendChild(sty.mkSvg(doc, 'stop', { offset: spec.stops[i][0], 'stop-color': spec.stops[i][1] }));
-    defs.appendChild(grad); svg.appendChild(defs);
-    svg.appendChild(sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rStr, ry: rStr, stroke: spec.track, 'stroke-width': '0.9' }));
-    var prog = sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rStr, ry: rStr, pathLength: '1', stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round', 'stroke-dasharray': '1' });
-    svg.appendChild(prog); wrap.appendChild(svg); doc.body.appendChild(wrap);
-    var reduced = Boolean(sty && isFn(sty.isReducedMotion) && sty.isReducedMotion(doc, rt));
-    var cRaf = rt && isFn(rt.cancelAnimationFrame) ? rt.cancelAnimationFrame.bind(rt) : null;
-    var stopped = false, anim = null;
-    var handle = {
-      el: wrap,
-      raf: 0,
-      anim: null,
-      stop: function () {
-        stopped = true;
-        if (anim) {
-          try { if (isFn(anim.cancel)) anim.cancel(); } catch (e2) {}
-          anim = null;
-          handle.anim = null;
-        }
-        if (handle.raf && cRaf) cRaf(handle.raf);
-        handle.raf = 0;
-      },
-      remove: function () {
-        handle.stop();
-        sty.safeRemove(wrap);
-      },
-    };
-    if (reduced) {
-      prog.setAttribute('stroke-dashoffset', '0');
-      prog.setAttribute('opacity', '0.78');
-      return handle;
-    }
-    prog.setAttribute('stroke-dashoffset', '1');
-    var remainMs = Math.max(80, (Number(holdOpenDelayMs) || 420) - (Number(holdRingDelayMs) || 110));
-    if (isFn(prog.animate)) {
-      try {
-        anim = prog.animate([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], { duration: remainMs, easing: 'linear', fill: 'forwards' });
-      } catch (e3) { anim = null; }
-      if (anim) {
-        handle.anim = anim;
-        return handle;
-      }
-    }
-    var nowMs = function () { return rt && rt.performance && isFn(rt.performance.now) ? rt.performance.now() : Date.now(); };
-    var startMs = nowMs();
-    var step = function () {
-      handle.raf = 0;
-      if (stopped || (doc && doc.hidden) || wrap.isConnected === false) return;
-      var p = Math.max(0, Math.min(1, (nowMs() - startMs) / remainMs));
-      prog.setAttribute('stroke-dashoffset', p >= 1 ? '0' : (1 - p).toFixed(4));
-      if (p < 1 && reqRaf) handle.raf = reqRaf(step);
-    };
-    if (reqRaf) handle.raf = reqRaf(step);
-    else prog.setAttribute('stroke-dashoffset', '0');
-    return handle;
+    var gesture = (rt && rt.__agPeriodicTriggerGesture) || (typeof globalThis === 'object' && globalThis.__agPeriodicTriggerGesture);
+    if (!gesture && typeof require === 'function') gesture = require('./trigger-gesture.js');
+    return gesture.createHoldRing({
+      doc: doc, root: rt, button: btn, colors: resolveHoldRingStops(sty.resolvePrismThemeProfile(doc, rt)),
+      markOwned: sty.markPeriodicOwnedRoot, requestFrame: reqRaf,
+      duration: holdRingDelayMs === 0 ? holdOpenDelayMs : (Number(holdOpenDelayMs) || gesture.OPEN_MS) - (Number(holdRingDelayMs) || gesture.FEEDBACK_MS),
+    });
   }
 
   function inferOrchBadge(ctx, rawLbl, cat, br, slotByZ, comZ) {
@@ -335,7 +229,7 @@
 
   return {
     isFn: isFn, normTarget: normTarget, stopEv: stopEv, isConn: isConn, isIn: isIn,
-    isEditable: isEditable, mkSynthEvent: mkSynthEvent, isNativeMenuOpen: isNativeMenuOpen,
+    isEditable: isEditable,
     resolveHost: resolveHost, resolveHoldRingStops: resolveHoldRingStops, spawnHoldRing: spawnHoldRing,
     inferOrchBadge: inferOrchBadge, resolveBadge: resolveBadge, syncMiniKeycapOnButton: syncMiniKeycapOnButton,
     buildOrchestratorRegistry: buildOrchestratorRegistry, mergeOrderedLevels: mergeOrderedLevels,

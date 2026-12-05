@@ -8,8 +8,8 @@ const PERIODIC_3D_TRUSTED_FILES = Object.freeze({
   'audio-fx.js': Object.freeze(['4a63607e6b214a3db938a930053e7054361412fcf14e62b22e169db826c42d09']),
   'oled-cyber-screen.js': Object.freeze(['023ff73b8273d15f843503a3bb26076cbad37b506cba5e04a981884dbefb70c8']),
   'keyboard-3d-gl.js': Object.freeze(['5e4c7d024256a85cf150746cc54ab72e9dbb3452fc44070b568a42ab1c4543f9']),
-  'bento-ui.js': Object.freeze(['5d1ae4ea3887bcfe1968a3f107782645ea9bc853052f07e7daecff763d30179b']),
-  'periodic-picker.js': Object.freeze(['c4d7b9908f5888c1b794f7d001184936caba4bcbec2091444824b10a9a96a9f3']),
+  'bento-ui.js': Object.freeze(['20c18df7a3ad8208d68bce44925cee50a9c9c6d4de2e59de81400c9b64dcae83']),
+  'periodic-picker.js': Object.freeze(['2019437fb1133c7898c84904b92cf5e4347328e14dcc2f3763efa85d805820d9']),
 });
 
 const WGC_BRIDGE_REL = 'bin/obsidian-prism-wgc-bridge.exe';
